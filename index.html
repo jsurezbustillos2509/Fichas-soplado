@@ -3,48 +3,73 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Fichas de Proceso Soplado</title>
+  <meta name="description" content="Sistema operativo de fichas técnicas y parámetros estándar para máquinas de soplado PEAD y PET. Búsqueda rápida, cronómetro de ciclo, calculadora de mezcla y control de turno.">
+  <title>Fichas de Proceso · Soplado Industrial</title>
   <link rel="icon" type="image/png" href="logo.png">
   <link rel="apple-touch-icon" href="logo.png">
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#101316">
+  <meta name="theme-color" content="#0F172A">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SOPLADO">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="css/styles.css">
 
-  <!-- Librerías externas ligeras (evitan inflar tu código) -->
   <script defer src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js"></script>
 </head>
 <body>
-  <header class="topbar">
+  <header class="topbar" data-no-export="true">
     <div class="stripe"></div>
     <div class="wrap barin">
-      <div class="brand">
-        <img class="brand-logo" src="logo.png" alt="Logo Soplado" width="46" height="46">
+      <a class="brand" href="#" aria-label="Ir al inicio de Fichas de Proceso">
+        <img class="brand-logo" src="logo.png" alt="Logo Soplado" width="42" height="42">
         <div class="brand-txt">
           <b>Fichas de proceso</b>
-          <span>Parámetros estándar</span>
+          <span>Control de planta · HMI</span>
         </div>
+      </a>
+
+      <div class="bar-actions">
+        <button class="search-trigger" id="btn-global-search" type="button" aria-label="Buscar SKU, envase, máquina o materia prima">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="m20 20-3.5-3.5"></path>
+          </svg>
+          <span class="search-trigger-txt">Buscar SKU o MP...</span>
+          <kbd class="kbd-hint">Ctrl K</kbd>
+        </button>
+
+        <button class="btn-icon sync-btn" id="btn-sync" type="button" title="Sincronizar con Google Sheets" aria-label="Actualizar datos desde Google Sheets">
+          <span class="sync-dot" id="sync-dot" aria-hidden="true"></span>
+          <svg class="sync-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+        </button>
+
+        <button class="btn ghost theme-btn" id="theme" type="button" aria-label="Cambiar tema de color">
+          <span class="theme-ico" id="theme-ico" aria-hidden="true"></span>
+          <span class="theme-lbl" id="theme-lbl">Claro</span>
+        </button>
       </div>
-      <button class="btn ghost" id="theme" type="button" aria-label="Cambiar tema de color">Tema: Auto</button>
     </div>
   </header>
 
   <main class="wrap" id="app">
     <div class="sk-status" role="status">
       <span class="sk-tag">HMI</span>
-      <span class="sk-status-txt">Cargando catálogo<span class="sk-dots">...</span></span>
+      <span class="sk-status-txt">Conectando con BD_Fichas_Soplado<span class="sk-dots">...</span></span>
       <div class="sk-level"><div class="sk-level-fill"></div></div>
     </div>
   </main>
 
-  <div class="toast" id="toast" hidden role="status"></div>
+  <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
   <div id="ovbox"></div>
+  <div id="searchbox"></div>
 
-  <!-- type="module" permite dividir el JS en archivos pequeños en GitHub Pages -->
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

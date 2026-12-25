@@ -1,6 +1,5 @@
 import { esc } from "./bloques.js";
 
-// Siluetas de envases (botella y bidón). La capa amarilla "infla" como en el soplado.
 const BOTELLA = `<svg class="sk-svg" viewBox="0 0 60 120" aria-hidden="true">
   <path class="sk-sil" d="M23 3h14v9h-3v6c0 5 18 9 18 24v62a9 9 0 0 1-9 9H17a9 9 0 0 1-9-9V42c0-15 18-19 18-24v-6h-3z"/>
   <path class="sk-lvl" d="M23 3h14v9h-3v6c0 5 18 9 18 24v62a9 9 0 0 1-9 9H17a9 9 0 0 1-9-9V42c0-15 18-19 18-24v-6h-3z"/>
@@ -11,7 +10,6 @@ const BIDON = `<svg class="sk-svg" viewBox="0 0 60 120" aria-hidden="true">
   <path class="sk-lvl" d="M17 14h12v14H17zM13 28h26l13 11v69a8 8 0 0 1-8 8H13a8 8 0 0 1-8-8V36a8 8 0 0 1 8-8z"/>
 </svg>`;
 
-// Placa de estado tipo HMI con barra de nivel (como el nivel de un tanque)
 export function loaderPlate(texto) {
   return `<div class="sk-status">
     <span class="sk-tag">HMI</span>
@@ -20,10 +18,9 @@ export function loaderPlate(texto) {
   </div>`;
 }
 
-// Esqueleto del catálogo (misma forma que las tarjetas reales)
 export function skeletonCatalog(n = 8) {
   const cards = Array.from({ length: n }, (_, i) => `
-    <div class="card sk-card" style="--d:${i * 90}ms">
+    <div class="card sk-card" style="--d:${i * 55}ms">
       <div class="ph">${i % 2 ? BIDON : BOTELLA}</div>
       <div class="body">
         <div class="sk-b sk-sku"></div>
@@ -35,7 +32,7 @@ export function skeletonCatalog(n = 8) {
     </div>`).join("");
 
   return `<div class="sk" role="status" aria-live="polite" aria-busy="true">
-    ${loaderPlate("Cargando catálogo")}
+    ${loaderPlate("Sincronizando catálogo de planta")}
     <div class="page-h"><div class="sk-b sk-title"></div></div>
     <div class="filters">
       <div class="sk-b sk-input"></div>
@@ -46,7 +43,6 @@ export function skeletonCatalog(n = 8) {
   </div>`;
 }
 
-// Esqueleto de la ficha de una máquina
 export function skeletonFicha(maquina) {
   const rows = (k) => Array.from({ length: k }, () => `
     <div class="prow">
@@ -84,7 +80,6 @@ export function skeletonFicha(maquina) {
   </div>`;
 }
 
-// Mensaje de error con botón para reintentar
 export function errorBox(mensaje, idBoton) {
   return `<div class="empty sk-err">
     <p>${esc(mensaje)}</p>
