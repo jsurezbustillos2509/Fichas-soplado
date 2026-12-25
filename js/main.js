@@ -1,14 +1,13 @@
-import { loadRecetas, loadHmiRow } from "./datos.js";
 import { CATEGORIAS } from "./config.js";
-import { $ } from "./ui/bloques.js";
+import { loadRecetas, loadHmiRow, refreshAllData, onSyncUpdate } from "./datos.js";
+import { $, toast } from "./ui/bloques.js";
 import { renderCategorias } from "./ui/categorias.js";
 import { renderCatalog } from "./ui/catalogo.js";
 import { renderFicha } from "./ui/ficha.js";
 import { closeOverlay } from "./ui/exportar.js";
 import { skeletonCatalog, skeletonFicha, errorBox } from "./ui/skeleton.js";
-import { syncNavidadTheme } from "./ui/navidad.js";
+import { openGlobalSearch, bindGlobalSearchHotkeys } from "./ui/buscador.js";
 
-// Espera mínima para que el esqueleto no parpadee cuando la carga es muy rápida
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 async function conMinimo(promesa, ms) {
   const [res] = await Promise.all([promesa, esperar(ms)]);
@@ -18,26 +17,72 @@ async function conMinimo(promesa, ms) {
 let FICHAS = [];
 let currentId = null;
 
-// Manejo del tema Navidad / Claro / Oscuro / Auto
-const THEMES = ["navidad", "auto", "light", "dark"];
-const THEME_LABEL = { navidad: "🎄 Navidad", auto: "Auto", light: "Claro", dark: "Oscuro" };
-let theme = localStorage.getItem("fp-theme") || "navidad";
-if (!THEMES.includes(theme)) theme = "navidad";
+// ---------------- Manejo de tema (Claro por defecto / Oscuro / Auto) ----------------
+const THEMES = ["light", "dark", "auto"];
+const THEME_META = {
+  light: { label: "Claro", icon: "☀" },
+  dark: { label: "Oscuro", icon: "☾" },
+  auto: { label: "Auto", icon: "◐" }
+};
+let theme = localStorage.getItem("fp-theme") || "light";
+if (!THEMES.includes(theme)) theme = "light";
 
 function applyTheme() {
   if (theme === "auto") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
-  $("#theme").textContent = "Tema: " + THEME_LABEL[theme];
-  syncNavidadTheme(theme === "navidad");
+  const meta = THEME_META[theme];
+  const ico = $("#theme-ico");
+  const lbl = $("#theme-lbl");
+  if (ico) ico.textContent = meta.icon;
+  if (lbl) lbl.textContent = meta.label;
 }
-$("#theme").addEventListener("click", () => {
+
+$("#theme")?.addEventListener("click", () => {
   theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
   try { localStorage.setItem("fp-theme", theme); } catch (e) {}
   applyTheme();
 });
 applyTheme();
 
-// Enrutador reactivo (Categorías -> Catálogo filtrado -> Ficha)
+// ---------------- Buscador global y sincronización en vivo ----------------
+$("#btn-global-search")?.addEventListener("click", () => openGlobalSearch(() => FICHAS));
+bindGlobalSearchHotkeys(() => FICHAS);
+
+const syncBtn = $("#btn-sync");
+const syncDot = $("#sync-dot");
+
+function updateSyncUi({ source, syncing }) {
+  if (syncBtn) syncBtn.classList.toggle("is-syncing", Boolean(syncing));
+  if (syncDot) {
+    syncDot.className = "sync-dot " + (syncing ? "syncing" : source === "live" ? "live" : "cache");
+  }
+}
+
+onSyncUpdate((meta) => {
+  updateSyncUi(meta);
+  if (meta.fichas) FICHAS = meta.fichas;
+  if (meta.updatedRecetas) {
+    currentId = null;
+    route();
+    toast("Catálogo actualizado desde Sheets");
+  }
+});
+
+syncBtn?.addEventListener("click", async () => {
+  try {
+    syncBtn.disabled = true;
+    FICHAS = await refreshAllData();
+    currentId = null;
+    route();
+    toast("Datos sincronizados con BD_Fichas_Soplado");
+  } catch (err) {
+    toast("Sin conexión; manteniendo datos locales");
+  } finally {
+    syncBtn.disabled = false;
+  }
+});
+
+// ---------------- Enrutador reactivo ----------------
 async function route() {
   const h = (location.hash || "").slice(1);
   const catMatch = h.startsWith("cat-")
@@ -64,27 +109,27 @@ async function route() {
 
   $("#app").innerHTML = skeletonFicha(f.maquina);
   try {
-    const hmiRow = await conMinimo(loadHmiRow(f.layout, f.id), 350);
-    if (currentId !== key) return; // el usuario ya navegó a otra pantalla
-    renderFicha(f, hmiRow);
+    const hmiRow = await conMinimo(loadHmiRow(f.layout, f.id), 220);
+    if (currentId !== key) return;
+    renderFicha(f, hmiRow, FICHAS);
   } catch (err) {
     if (currentId !== key) return;
-    $("#app").innerHTML = errorBox(`No se pudo cargar la hoja de la máquina ${f.maquina}. Verifica que esté publicada en la web.`, "sk-retry");
+    $("#app").innerHTML = errorBox(`No se pudo cargar la hoja de la máquina ${f.maquina}. Verifica conexión o publicación CSV.`, "sk-retry");
     $("#sk-retry").addEventListener("click", () => { currentId = null; route(); });
   }
 }
 
 window.addEventListener("hashchange", route);
 
-// Arranque inicial (solo descarga RECETAS)
 async function init() {
   $("#app").innerHTML = skeletonCatalog();
   try {
-    FICHAS = await conMinimo(loadRecetas(), 600);
+    FICHAS = await conMinimo(loadRecetas(), 280);
     route();
   } catch (err) {
     $("#app").innerHTML = errorBox("No se pudieron cargar las recetas desde Google Sheets. Verifica tu conexión o publicación CSV.", "sk-retry");
     $("#sk-retry").addEventListener("click", init);
   }
 }
+
 init();

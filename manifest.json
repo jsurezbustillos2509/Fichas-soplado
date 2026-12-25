@@ -1,11 +1,11 @@
 {
   "name": "Fichas de Proceso Soplado",
   "short_name": "SOPLADO",
-  "description": "Fichas técnicas, metas de turno y parámetros HMI de soplado PEAD.",
-  "start_url": "./",
+  "description": "Parámetros estándar HMI, cronómetro de ciclo, calculadora de mezcla y avance de turno.",
+  "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#101316",
-  "theme_color": "#101316",
+  "background_color": "#E8EDF2",
+  "theme_color": "#0F172A",
   "icons": [
     {
       "src": "logo.png",

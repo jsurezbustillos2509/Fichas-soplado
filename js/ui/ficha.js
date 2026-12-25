@@ -1,58 +1,76 @@
-import { SHARE_BASE, getCategoriaByLayout } from "../config.js";
-import { renderHmiBody } from "../hmis/index.js";
-import { $, esc, num, dateEs, moldesTxt, toast } from "./bloques.js";
+import { getCategoriaByLayout, getMachine } from "../config.js";
+import { pushRecentId } from "../datos.js";
+import { renderHmiBody, bindHmiInteractions } from "../hmis/index.js";
+import { SHARE_BASE } from "../config.js";
+import { $, esc, num, dateEs, moldesTxt, toast, bindFotoFallback, fotoImgHtml } from "./bloques.js";
 import { renderOperador, bindOperador, renderMolinero, bindMolinero } from "./calculadora.js";
 import { renderCronoPanel, bindCronoPanel } from "./cronometro.js";
 import { renderAvanceTurno, bindAvanceTurno } from "./avance.js";
 import { saveImage } from "./exportar.js";
-import { openEditSkuFlow } from "./nuevo-sku.js";
-
-function renderPreformaPet(f) {
-  const mp = f.preparada?.mp1 || {};
-  return `
-    <section class="card" style="margin-top:12px">
-      <span class="sk-tag">INSUMO PET · PROCESO NATURAL</span>
-      <h3 style="margin:6px 0 10px">Preforma asignada (sin masterbatch)</h3>
-      <div class="confirm-grid">
-        <div><small>Preforma</small><b>${esc(mp.nombre || "Por registrar")}</b></div>
-        <div><small>Código</small><b>${esc(mp.codigo || "Por registrar")}</b></div>
-        <div><small>Peso unitario</small><b>${f.pesoG !== null ? `${num(f.pesoG)} g` : "Por registrar"}</b></div>
-        <div><small>Observación técnica</small><b>${esc(f.observaciones || "Sin observaciones")}</b></div>
-      </div>
-    </section>`;
-}
+import { openEditSkuFlow, openCloneSkuFlow } from "./nuevo-sku.js";
 
 const ROLES = [
   { id: "operador", label: "Operador" },
   { id: "mecanico", label: "Mecánico" },
   { id: "molinero", label: "Molinero" },
-  { id: "todo",     label: "Ver todo" }
+  { id: "todo", label: "Todo" }
 ];
 
 function qrSvg(text) {
   if (!window.qrcode) return "";
-  try {
-    const qr = window.qrcode(0, "Q");
-    qr.addData(text);
-    qr.make();
-    return qr.createSvgTag({ scalable: true, margin: 2 });
-  } catch (e) {
-    return "";
-  }
+  const qr = window.qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  return qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
 }
 
-export function renderFicha(f, hmiRow) {
+function openPhotoLightbox(f) {
+  if (!f.foto) return;
+  const ov = $("#ovbox");
+  if (!ov) return;
+  ov.innerHTML = `
+    <div class="ov lightbox-ov" id="lb-ov" role="dialog" aria-modal="true" aria-label="Vista ampliada de ${esc(f.sku)}">
+      <div class="lightbox-card">
+        <div class="lightbox-head">
+          <div>
+            <span class="sk-tag">${esc(f.maquina)}</span>
+            <h3>${esc(f.sku)} · ${esc(f.desc || "Envase")}</h3>
+          </div>
+          <button class="btn ghost crono-close" id="lb-close" type="button" aria-label="Cerrar imagen">✕</button>
+        </div>
+        <div class="lightbox-stage">
+          ${fotoImgHtml(f, { eager: true, highPriority: true })}
+        </div>
+        <div class="lightbox-meta">
+          <span>${f.pesoG !== null ? `Peso: <b>${num(f.pesoG)} g</b>` : ""}</span>
+          <span>${f.ciclo !== null ? `Ciclo: <b>${num(f.ciclo)} s</b>` : ""}</span>
+          <span>${f.moldes && f.cavidades ? `<b>${f.moldes}×${f.cavidades} cav.</b>` : ""}</span>
+        </div>
+      </div>
+    </div>`;
+  const img = $(".lightbox-stage img", ov);
+  if (img) bindFotoFallback(img);
+  const close = () => { ov.innerHTML = ""; };
+  $("#lb-close", ov).addEventListener("click", close);
+  $("#lb-ov", ov).addEventListener("click", (e) => { if (e.target.id === "lb-ov") close(); });
+}
+
+export function renderFicha(f, hmiRow, allFichas = []) {
+  pushRecentId(f.id);
+
   const url = `${SHARE_BASE}#${f.id}`;
-  const esPet = getCategoriaByLayout(f.layout)?.id === "pet";
+  const machine = getMachine(f.layout);
+  const esPet = getCategoriaByLayout(f.layout)?.id === "pet" || machine?.hasMolinero === false;
   const rolesDisponibles = esPet ? ROLES.filter((r) => r.id !== "molinero") : ROLES;
   let activeRole = localStorage.getItem("fp-role") || "operador";
   if (!rolesDisponibles.some((r) => r.id === activeRole)) activeRole = "operador";
 
   $("#app").innerHTML = `
-    <div class="nav" data-nav>
+    <div class="nav ficha-nav" data-nav data-no-export="true">
       <button class="btn" id="back" type="button">← Catálogo</button>
       <span class="sp"></span>
-      <button class="btn" id="edit-sku" type="button">Editar ficha</button>
+      <button class="btn ghost-line" id="clone-sku" type="button" title="Duplicar esta ficha con otro SKU">Clonar</button>
+      <button class="btn" id="edit-sku" type="button">Editar</button>
       <button class="btn" id="copy" type="button">Copiar link</button>
       <button class="btn solid" id="img" type="button">Guardar imagen</button>
     </div>
@@ -62,18 +80,23 @@ export function renderFicha(f, hmiRow) {
 
       <div class="plate">
         ${f.foto
-          ? `<div class="foto"><img src="${esc(f.foto)}" alt="Envase ${esc(f.desc)}" fetchpriority="high" decoding="async"></div>`
+          ? `<button class="foto foto-btn" id="foto-zoom" type="button" title="Toca para ampliar foto" aria-label="Ampliar foto del envase ${esc(f.sku)}">
+               ${fotoImgHtml(f, { eager: true, highPriority: true })}
+               <span class="zoom-badge" data-no-export="true" aria-hidden="true">⤢</span>
+             </button>`
           : `<div class="foto ph-empty"><span>Sin foto</span></div>`}
+
         <div class="info">
           <div class="kicker">Ficha de proceso · ${esPet ? "Soplado PET" : "Soplado PEAD"} · <span class="role-badge" id="role-badge"></span></div>
           <div class="sku-big">${esc(f.sku)}</div>
           <div class="desc-big">${f.desc ? esc(f.desc) : '<span class="pend-inline">Descripción por registrar</span>'}</div>
           <div class="chips">
-            <span class="chip">MÁQUINA ${esc(f.maquina)}</span>
-            <span class="chip out" style="color:var(--plate-fg);border-color:var(--plate-mute)">${moldesTxt(f)}</span>
-            ${f.observaciones ? `<span class="chip">${esc(f.observaciones)}</span>` : ""}
+            <span class="chip plate-chip">MÁQUINA ${esc(f.maquina)}</span>
+            <span class="chip out plate-chip-out">${moldesTxt(f)}</span>
+            ${f.observaciones ? `<span class="chip plate-chip-obs">${esc(f.observaciones)}</span>` : ""}
           </div>
         </div>
+
         <div class="lcds">
           <div class="lcd" id="lcd-meta">
             <small>Meta${f.bolsasPeriodo ? ` (${esc(f.bolsasPeriodo)})` : ""}</small>
@@ -89,22 +112,20 @@ export function renderFicha(f, hmiRow) {
         </div>
       </div>
 
-      <!-- Barra de roles (no aparece en la foto exportada para WhatsApp) -->
       <nav class="role-bar" id="role-bar" data-no-export="true" aria-label="Filtrar ficha por rol">
         ${rolesDisponibles.map((r) => `<button class="role-btn" type="button" data-role="${r.id}">${r.label}</button>`).join("")}
       </nav>
 
-      <!-- Contenido dinámico según el rol seleccionado -->
       <div class="sec" id="role-content"></div>
 
-      <div class="legend">${(f.leyenda || []).map((t) => `<p>${esc(t)}</p>`).join("")}</div>
+      ${(f.leyenda && f.leyenda.length) ? `<div class="legend">${f.leyenda.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : ""}
 
       <div class="foot">
         <div class="qr">${qrSvg(url)}</div>
-        <div>
+        <div class="foot-info">
           <h2>Escanea para abrir esta ficha</h2>
           <code id="url">${esc(url)}</code>
-          <div class="meta">Ficha ${esc(f.version)} · ${dateEs(f.fecha)} · ${esc(f.maquina)} · SKU ${esc(f.sku)}</div>
+          <div class="meta">Ficha v${esc(f.version)} · ${dateEs(f.fecha)} · ${esc(f.maquina)} · SKU ${esc(f.sku)}</div>
         </div>
       </div>
 
@@ -112,15 +133,9 @@ export function renderFicha(f, hmiRow) {
     </article>`;
 
   const fotoImg = $("#sheet .foto img");
-  if (fotoImg) {
-    fotoImg.addEventListener("error", () => {
-      const box = fotoImg.parentElement;
-      if (box) {
-        box.classList.add("ph-empty");
-        box.innerHTML = "<span>Sin foto</span>";
-      }
-    });
-  }
+  if (fotoImg) bindFotoFallback(fotoImg);
+
+  $("#foto-zoom")?.addEventListener("click", () => openPhotoLightbox(f));
 
   const paintRole = (role) => {
     activeRole = role;
@@ -142,6 +157,7 @@ export function renderFicha(f, hmiRow) {
       bindAvanceTurno(f);
     } else if (role === "mecanico") {
       box.innerHTML = renderHmiBody(f, hmiRow);
+      bindHmiInteractions(box);
     } else if (role === "molinero") {
       box.innerHTML = renderMolinero(f);
       bindMolinero(f);
@@ -149,10 +165,12 @@ export function renderFicha(f, hmiRow) {
       if (esPet) {
         box.innerHTML = renderOperador(f) + renderHmiBody(f, hmiRow);
         bindOperador(f);
+        bindHmiInteractions(box);
       } else {
         box.innerHTML = renderOperador(f) + renderMolinero(f) + renderHmiBody(f, hmiRow);
         bindOperador(f);
         bindMolinero(f);
+        bindHmiInteractions(box);
       }
     }
 
@@ -170,15 +188,20 @@ export function renderFicha(f, hmiRow) {
     const cat = getCategoriaByLayout(f.layout);
     location.hash = `cat-${cat.id}`;
   });
+  $("#clone-sku").addEventListener("click", () => {
+    openCloneSkuFlow(f, hmiRow, allFichas, (createdFicha) => {
+      location.hash = createdFicha.id;
+    });
+  });
   $("#edit-sku").addEventListener("click", () => {
     openEditSkuFlow(f, hmiRow, (updatedFicha, updatedHmi) => {
-      renderFicha(updatedFicha, updatedHmi);
+      renderFicha(updatedFicha, updatedHmi, allFichas);
     });
   });
   $("#copy").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(url);
-      toast("Link copiado");
+      toast("Link copiado al portapapeles");
     } catch (e) {
       toast("Toca el link de abajo y cópialo");
     }

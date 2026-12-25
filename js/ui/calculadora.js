@@ -1,7 +1,6 @@
 import { $, esc, num, n1, stats, secH } from "./bloques.js";
 import { getCategoriaByLayout } from "../config.js";
 
-// Destello breve en resultados recalculados
 function flash(...els) {
   els.forEach((el) => {
     if (!el) return;
@@ -26,12 +25,16 @@ export function renderOperador(f) {
     ? `${s.teorico} env/h ÷ ${f.envasesPorBolsa} env/bolsa`
     : (f.bolsasPeriodo ? esc(f.bolsasPeriodo) : "pendiente de registro");
 
+  const moldesSub = s.porCiclo !== null
+    ? `${f.moldes} ${f.moldes === 1 ? "molde" : "moldes"} × ${f.cavidades} cav.`
+    : "pendiente moldes/cav.";
+
   const tarjetasEstandar = esPet
     ? `
       <div class="stat">
         <span class="n${s.porCiclo !== null ? "" : " pend-stat"}">${s.porCiclo !== null ? s.porCiclo : "Por registrar"}</span>
         <span class="l">Envases por ciclo</span>
-        <span class="h">${s.porCiclo !== null ? `${f.moldes} moldes × ${f.cavidades} cav.` : "pendiente moldes/cav."}</span>
+        <span class="h">${moldesSub}</span>
       </div>
       <div class="stat">
         <span class="n${f.observaciones ? "" : " pend-stat"}" style="font-size:clamp(1rem,1.9vw,1.35rem);line-height:1.15">${f.observaciones ? esc(f.observaciones) : "Sin obs."}</span>
@@ -57,7 +60,7 @@ export function renderOperador(f) {
       <div class="stat">
         <span class="n${s.porCiclo !== null ? "" : " pend-stat"}">${s.porCiclo !== null ? s.porCiclo : "Por registrar"}</span>
         <span class="l">Envases por ciclo</span>
-        <span class="h">${s.porCiclo !== null ? `${f.moldes} moldes × ${f.cavidades} cav.` : "pendiente moldes/cav."}</span>
+        <span class="h">${moldesSub}</span>
       </div>
       <div class="stat">
         <span class="n${s.ciclosHora !== null ? "" : " pend-stat"}">${s.ciclosHora !== null ? s.ciclosHora : "Por registrar"}</span>
@@ -87,17 +90,15 @@ export function renderOperador(f) {
 
   return `
     ${secH("OPERACIÓN", "Estándar operativo del puesto", "Meta y ritmo de producción")}
-    <div class="stats" style="border:2px solid var(--edge)">
-      ${tarjetasEstandar}
-    </div>
+    <div class="stats">${tarjetasEstandar}</div>
 
     ${secH("META DE TURNO", "Calculadora rápida de producción", "Toca las horas de tu turno")}
     <div class="calc-box" id="op-calc">
       <div class="calc-controls">
         <button class="pill-btn" type="button" data-hrs="1">1 h</button>
         <button class="pill-btn" type="button" data-hrs="4">4 h</button>
-        <button class="pill-btn active" type="button" data-hrs="7.2">7.2 h (Turno)</button>
-        <label style="display:flex;align-items:center;gap:8px;margin-left:auto;font-family:var(--font-display);font-weight:700;text-transform:uppercase">
+        <button class="pill-btn active" type="button" data-hrs="7.2">7,2 h (Turno)</button>
+        <label class="calc-inline-lbl">
           Horas:
           <input class="calc-input" id="op-hrs" type="number" min="0.1" max="24" step="0.1" value="7.2">
         </label>
@@ -120,7 +121,7 @@ export function renderOperador(f) {
           <div class="qty" id="op-res-kg">—</div>
         </div>`}
       </div>
-      ${!tieneEnvBolsa ? `<p class="note"><span class="flag">DATO PENDIENTE</span>Agrega la columna <b>envases_por_bolsa</b> en tu hoja RECETAS para calcular automáticamente las bolsas por turno.</p>` : ""}
+      ${!tieneEnvBolsa ? `<p class="note"><span class="flag">DATO PENDIENTE</span>Agrega la columna <b>envases_por_bolsa</b> en tu hoja Recetas para calcular automáticamente las bolsas por turno.</p>` : ""}
     </div>`;
 }
 
@@ -149,25 +150,23 @@ export function bindOperador(f) {
         ? Math.round(totalBolsas).toLocaleString("es-ES")
         : n1(totalBolsas);
 
-      elBolsas.innerHTML = bolsasTurno > 0
-        ? `${bolsasFmt} <small>bolsas</small>`
-        : `<small>Por registrar</small>`;
-      elEnv.innerHTML = bolsasTurno > 0 && f.envasesPorBolsa !== null && f.envasesPorBolsa > 0
+      elBolsas.innerHTML = bolsasTurno > 0 ? `${bolsasFmt} <small>bolsas</small>` : `<small>Por registrar</small>`;
+      elEnv.innerHTML = bolsasTurno > 0 && f.envasesPorBolsa > 0
         ? `${totalEnv.toLocaleString("es-ES")} <small>env.</small>`
         : `<small>Por registrar</small>`;
     } else {
       const totalEnv = s.teorico !== null ? Math.round(s.teorico * h) : 0;
-      const totalBolsas = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0 ? totalEnv / f.envasesPorBolsa : 0;
-      const totalKg = f.pesoG !== null && f.pesoG > 0 ? (totalEnv * f.pesoG) / 1000 : 0;
+      const totalBolsas = f.envasesPorBolsa > 0 ? totalEnv / f.envasesPorBolsa : 0;
+      const totalKg = f.pesoG > 0 ? (totalEnv * f.pesoG) / 1000 : 0;
 
-      elBolsas.innerHTML = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0 && s.teorico !== null
+      elBolsas.innerHTML = f.envasesPorBolsa > 0 && s.teorico !== null
         ? `${Math.floor(totalBolsas).toLocaleString("es-ES")} <small>bolsas</small>`
         : `<small>Por registrar</small>`;
-      elEnv.innerHTML = s.teorico !== null && s.teorico > 0
+      elEnv.innerHTML = s.teorico > 0
         ? `${totalEnv.toLocaleString("es-ES")} <small>env.</small>`
         : `<small>Por registrar</small>`;
       if (elKg) {
-        elKg.innerHTML = f.pesoG !== null && f.pesoG > 0 && s.teorico !== null && s.teorico > 0
+        elKg.innerHTML = f.pesoG > 0 && s.teorico > 0
           ? `${n1(totalKg)} <small>kg</small>`
           : `<small>Por registrar</small>`;
       }
@@ -195,9 +194,8 @@ export function renderMolinero(f) {
     return `
       ${secH("PREPARADA / MOLINO", "Fórmula de materia prima", "Por registrar")}
       <div class="empty">
-        <span class="flag">POR REGISTRAR</span><br><br>
-        Esta ficha aún no tiene cargada su fórmula de preparada.<br>
-        Completa los datos de materia prima y masterbatch para habilitar la calculadora del molinero.
+        <span class="flag">POR REGISTRAR</span>
+        <p>Esta ficha aún no tiene cargada su fórmula de preparada. Completa los datos de materia prima y masterbatch para habilitar la calculadora del molinero.</p>
       </div>`;
   }
 
@@ -207,25 +205,33 @@ export function renderMolinero(f) {
   const tieneMolido = p.molido.minKg !== null || p.molido.maxKg !== null;
 
   return `
-    ${secH("PREPARADA / MOLINO", "Calculadora interactiva de mezcla", `Base estándar: ${num(baseKg)} kg de ${esc(p.mp1.nombre || "MP1")}`)}
+    ${secH("PREPARADA / MOLINO", "Calculadora interactiva de mezcla", `Base estándar: ${num(baseKg)} kg de ${p.mp1.nombre || "MP1"}`)}
     <div class="calc-box" id="mol-calc">
       <div class="calc-controls">
-        <button class="pill-btn" type="button" data-mult="0.5">½ preparada</button>
-        <button class="pill-btn active" type="button" data-mult="1">1 preparada (Base)</button>
-        <div style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-left:auto">
-          <label style="display:flex;align-items:center;gap:8px;font-family:var(--font-display);font-weight:700;text-transform:uppercase">
+        <button class="pill-btn" type="button" data-mult="0.5">½×</button>
+        <button class="pill-btn active" type="button" data-mult="1">1× Base</button>
+        <button class="pill-btn" type="button" data-mult="1.5">1,5×</button>
+        <button class="pill-btn" type="button" data-mult="2">2×</button>
+        <div class="calc-inputs-right">
+          <label class="calc-inline-lbl">
             ${esc(p.mp1.nombre || "MP1")} (kg):
             <input class="calc-input" id="mol-mp1" type="number" min="0" step="0.5" value="${baseKg}">
           </label>
           ${tieneMasterCalc ? `
-          <label style="display:flex;align-items:center;gap:8px;font-family:var(--font-display);font-weight:700;text-transform:uppercase">
+          <label class="calc-inline-lbl">
             Master (g):
             <input class="calc-input" id="mol-master" type="number" min="0" step="10" inputmode="numeric" value="${Math.round(p.master.gr)}">
           </label>` : ""}
         </div>
       </div>
 
-      <input class="calc-slider" id="mol-slider" type="range" min="0" max="${baseKg}" step="0.5" value="${baseKg}" aria-label="Ajustar kilos de materia prima principal">
+      <input class="calc-slider" id="mol-slider" type="range" min="0" max="${baseKg * 2}" step="0.5" value="${baseKg}" aria-label="Ajustar kilos de materia prima principal">
+
+      <!-- Barra visual proporcional de composición de mezcla -->
+      <div class="ratio-bar-wrap" id="mol-ratio-wrap">
+        <div class="ratio-bar" id="mol-ratio-bar" aria-label="Proporción de ingredientes"></div>
+        <div class="ratio-legend" id="mol-ratio-legend"></div>
+      </div>
 
       <div class="mix-grid">
         <div class="mix-card hi" id="mol-card-mp1">
@@ -238,14 +244,14 @@ export function renderMolinero(f) {
         <div class="mix-card">
           <div class="code">CÓD. ${esc(p.mp2.codigo || "POR ANOTAR")}</div>
           <div class="name">${esc(p.mp2.nombre || "Materia Prima 2")}</div>
-          <div class="qty" id="mol-q-mp2">${n1(p.mp2.kg)} <small>kg</small></div>
+          <div class="qty" id="mol-q-mp2">${n1(p.mp2.kg || 0)} <small>kg</small></div>
         </div>` : ""}
 
         ${tieneMaster ? `
         <div class="mix-card" id="mol-card-master">
           <div class="code">CÓD. ${esc(p.master.codigo || "POR ANOTAR")}</div>
           <div class="name">${esc(p.master.nombre || "Masterbatch")}</div>
-          <div class="qty" id="mol-q-master">${Math.round(p.master.gr)} <small>g</small></div>
+          <div class="qty" id="mol-q-master">${Math.round(p.master.gr || 0)} <small>g</small></div>
         </div>` : ""}
 
         ${tieneMolido ? `
@@ -271,9 +277,10 @@ export function bindMolinero(f) {
   const slider = $("#mol-slider", box);
   const cardMp1 = $("#mol-card-mp1", box);
   const cardMaster = $("#mol-card-master", box);
+  const ratioBar = $("#mol-ratio-bar", box);
+  const ratioLegend = $("#mol-ratio-legend", box);
   const btns = [...box.querySelectorAll("[data-mult]")];
 
-  // Referencia operativa: cuántas preparadas base cubren 1 turno (7.2 h)
   const s = stats(f);
   const kgTurno = f.pesoG > 0 && s.teorico > 0 ? (Math.round(s.teorico * 7.2) * f.pesoG) / 1000 : 0;
   const baseSinMolido = baseKg + (p.mp2.kg || 0) + baseMaster / 1000;
@@ -283,10 +290,8 @@ export function bindMolinero(f) {
   if (kgTurno > 0 && pesoBaseMin > 0) {
     const prepMin = kgTurno / pesoBaseMax;
     const prepMax = kgTurno / pesoBaseMin;
-    const rangoPrep = Math.abs(prepMax - prepMin) >= 0.05
-      ? `${n1(prepMin)} a ${n1(prepMax)}`
-      : n1(prepMin);
-    refTurnoTxt = ` · Turno 7.2 h (${n1(kgTurno)} kg): aprox. <b>${rangoPrep} preparadas</b>.`;
+    const rangoPrep = Math.abs(prepMax - prepMin) >= 0.05 ? `${n1(prepMin)} a ${n1(prepMax)}` : n1(prepMin);
+    refTurnoTxt = ` · Turno 7,2 h (${n1(kgTurno)} kg): aprox. <b>${rangoPrep} preparadas</b>.`;
   }
 
   const update = (kgActual, origen = "mp1") => {
@@ -294,15 +299,11 @@ export function bindMolinero(f) {
     const ratio = kg / baseKg;
     const grMaster = baseMaster * ratio;
 
-    // Sincronizar la casilla contraria sin interrumpir lo que el usuario está escribiendo
     if (origen !== "mp1") input.value = +kg.toFixed(1);
     if (inputMaster && origen !== "master") inputMaster.value = Math.round(grMaster);
-
-    // Sincronizar barra deslizante
-    if (kg > Number(slider.max)) slider.max = Math.ceil(kg * 1.5);
+    if (kg > Number(slider.max)) slider.max = Math.ceil(kg * 1.25);
     if (origen !== "slider") slider.value = kg;
 
-    // Mover el borde amarillo (.hi) a la tarjeta desde donde se está calculando
     const desdeMaster = origen === "master" && Boolean(cardMaster);
     if (cardMp1) cardMp1.classList.toggle("hi", !desdeMaster);
     if (cardMaster) cardMaster.classList.toggle("hi", desdeMaster);
@@ -310,7 +311,7 @@ export function bindMolinero(f) {
     $("#mol-q-mp1", box).innerHTML = `${n1(kg)} <small>kg</small>`;
 
     const elMp2 = $("#mol-q-mp2", box);
-    const kgMp2 = p.mp2.kg * ratio;
+    const kgMp2 = (p.mp2.kg || 0) * ratio;
     if (elMp2) elMp2.innerHTML = `${n1(kgMp2)} <small>kg</small>`;
 
     const elMaster = $("#mol-q-master", box);
@@ -327,8 +328,29 @@ export function bindMolinero(f) {
       else elMolido.innerHTML = `${n1(minM ?? maxM ?? 0)} <small>kg</small>`;
     }
 
-    // Peso total aproximado de la preparada
-    const baseTotal = kg + kgMp2 + grMaster / 1000;
+    // Barra visual proporcional (usa promedio de molido si es rango)
+    const molAvg = minM !== null && maxM !== null ? (minM + maxM) / 2 : (minM ?? maxM ?? 0);
+    const masterKg = grMaster / 1000;
+    const sumMix = kg + kgMp2 + masterKg + molAvg;
+    if (sumMix > 0) {
+      const segs = [
+        { cls: "seg-mp1", label: p.mp1.nombre || "MP1", val: kg },
+        { cls: "seg-mp2", label: p.mp2.nombre || "MP2", val: kgMp2 },
+        { cls: "seg-mol", label: "Molido", val: molAvg },
+        { cls: "seg-mas", label: "Master", val: masterKg }
+      ].filter((x) => x.val > 0);
+      ratioBar.innerHTML = segs
+        .map((x) => `<span class="ratio-seg ${x.cls}" style="width:${((x.val / sumMix) * 100).toFixed(2)}%" title="${esc(x.label)}: ${((x.val / sumMix) * 100).toFixed(1)}%"></span>`)
+        .join("");
+      ratioLegend.innerHTML = segs
+        .map((x) => `<span><i class="${x.cls}"></i>${esc(x.label)} <b>${((x.val / sumMix) * 100).toFixed(1).replace(".", ",")}%</b></span>`)
+        .join("");
+    } else {
+      ratioBar.innerHTML = "";
+      ratioLegend.innerHTML = "";
+    }
+
+    const baseTotal = kg + kgMp2 + masterKg;
     const totMin = baseTotal + (minM || 0);
     const totMax = baseTotal + (maxM ?? minM ?? 0);
     $("#mol-total", box).innerHTML = `Proporción activa: <b>${Math.round(ratio * 100)}%</b> de una preparada base · Peso total aprox. de la mezcla: <b>${minM !== null && maxM !== null ? `${n1(totMin)} a ${n1(totMax)}` : n1(totMin)} kg</b>${refTurnoTxt || "."}`;
@@ -343,24 +365,13 @@ export function bindMolinero(f) {
     const val = +(baseKg * Number(b.dataset.mult)).toFixed(2);
     update(val, "btn");
   }));
-
-  slider.addEventListener("input", () => {
-    update(slider.value, "slider");
-  });
-
-  slider.addEventListener("change", () => {
-    flash($("#mol-q-mp1", box), $("#mol-q-mp2", box), $("#mol-q-master", box), $("#mol-q-molido", box));
-  });
-
-  input.addEventListener("input", () => {
-    update(input.value, "mp1");
-  });
-
+  slider.addEventListener("input", () => update(slider.value, "slider"));
+  slider.addEventListener("change", () => flash($("#mol-q-mp1", box), $("#mol-q-mp2", box), $("#mol-q-master", box), $("#mol-q-molido", box)));
+  input.addEventListener("input", () => update(input.value, "mp1"));
   if (inputMaster && baseMaster > 0) {
     inputMaster.addEventListener("input", () => {
       const gr = Math.max(0, Number(inputMaster.value) || 0);
-      const kgEquiv = (gr / baseMaster) * baseKg;
-      update(kgEquiv, "master");
+      update((gr / baseMaster) * baseKg, "master");
     });
   }
 

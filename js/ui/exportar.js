@@ -15,15 +15,25 @@ function showOverlay(blob, name) {
   $("#ovbox").innerHTML = `
     <div class="ov" id="ov" role="dialog" aria-modal="true" aria-label="Imagen de la ficha">
       <div class="ovin">
-        <p>Mantén presionada la imagen para guardarla o compartirla por WhatsApp.</p>
-        <img src="${u}" data-u="${u}" alt="Ficha lista para compartir">
+        <div class="crono-head">
+          <div>
+            <span class="sk-tag">EXPORTACIÓN PNG</span>
+            <h3>Lista para compartir</h3>
+          </div>
+          <button class="btn ghost crono-close" id="ovx-top" type="button" aria-label="Cerrar">✕</button>
+        </div>
+        <p class="note" style="margin:0 0 10px">Mantén presionada la imagen para guardarla o compartirla por WhatsApp.</p>
+        <div class="ov-img-wrap">
+          <img src="${u}" data-u="${u}" alt="Ficha lista para compartir">
+        </div>
         <div class="ovb">
-          <a class="btn solid" href="${u}" download="${esc(name)}">Descargar</a>
+          <a class="btn solid" href="${u}" download="${esc(name)}">Descargar PNG</a>
           <button class="btn" id="ovx" type="button">Cerrar</button>
         </div>
       </div>
     </div>`;
   $("#ovx").addEventListener("click", closeOverlay);
+  $("#ovx-top").addEventListener("click", closeOverlay);
   $("#ov").addEventListener("click", (e) => { if (e.target.id === "ov") closeOverlay(); });
 }
 
@@ -37,15 +47,24 @@ export async function saveImage(f, roleKey = "todo") {
     return;
   }
 
+  const oldTxt = btn.textContent;
   btn.disabled = true;
+  btn.textContent = "Generando...";
+
   try {
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
-    const bg = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim() || "#F3F5F6";
+    const imgs = [...node.querySelectorAll("img")];
+    await Promise.all(
+      imgs.map((im) =>
+        im.complete ? Promise.resolve() : new Promise((res) => { im.onload = res; im.onerror = res; })
+      )
+    );
 
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim() || "#FFFFFF";
     const blob = await window.htmlToImage.toBlob(node, {
       backgroundColor: bg,
       pixelRatio: 2,
-      cacheBust: true,
+      cacheBust: false,
       filter: (el) => !(el.dataset && el.dataset.noExport === "true")
     });
 
@@ -56,5 +75,6 @@ export async function saveImage(f, roleKey = "todo") {
     toast("No se pudo generar la imagen. Inténtalo otra vez");
   } finally {
     btn.disabled = false;
+    btn.textContent = oldTxt;
   }
 }
