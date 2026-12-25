@@ -20,7 +20,7 @@ export const SHARE_BASE = window.location.protocol.startsWith("http")
 
 // Backend Google Apps Script (crear, clonar y editar SKUs)
 export const URL_GUARDAR_SKU =
-  "https://script.google.com/macros/s/AKfycbz0VYIAom5IgEOcdjCO597TgEpO3qngbVbw9fYfx9ywliRRbdVBXNf5s3oS4FuBHq4/exec";
+  "https://script.google.com/macros/s/AKfycbzf-fgFutYvus4UrodZfgtGgTgr_7ozSbPXoh_LvKdtLXdU6WqI285PCPW0SWwITyne/exec";
 
 export const PIN_ADMIN = "1402"; // Debe coincidir con PIN_ADMIN en apps-script/Code.gs
 
