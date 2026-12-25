@@ -90,7 +90,13 @@ export default {
       statusField: {
         key: "manga_estado",
         label: "Estado variador",
-        fixedValue: "Run.Rem(remoto)"
+        defaultValue: "Run.Rem(remoto)",
+        readonly: false
+      },
+      noteField: {
+        key: "manga_nota",
+        label: "Nota de manga / RPM",
+        placeholder: "Ej: 400 RPM"
       },
       perillaKey: "manga_perilla"
     },
@@ -104,7 +110,8 @@ export default {
       formTitle: "Cabezal y herramientas L / R (mm)",
       cabezal: {
         cono: "herramientas_cono",
-        funda: "herramientas_funda"
+        funda: "herramientas_funda",
+        cuello: "herramientas_cuello"
       },
       agujasLR: {
         L: { casquillo: "agujas_L_casquillo", cuchilla: "agujas_L_cuchilla", cuello: "agujas_L_cuello" },

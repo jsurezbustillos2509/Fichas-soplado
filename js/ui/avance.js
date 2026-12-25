@@ -58,13 +58,14 @@ function calcTiempo(ini, fin, comida) {
 
 function evaluarAvance(f, st) {
   const s = stats(f);
+  const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
   const metaTurno = f.bolsas > 0
-    ? Math.floor(f.bolsas)
+    ? Math.floor(esBolsasHora ? f.bolsas * HORAS_TURNO : f.bolsas)
     : (f.envasesPorBolsa > 0 && s.teorico > 0 ? Math.floor((s.teorico * HORAS_TURNO) / f.envasesPorBolsa) : 0);
 
   const bolsasHora = f.envasesPorBolsa > 0 && s.teorico > 0
     ? s.teorico / f.envasesPorBolsa
-    : (metaTurno > 0 ? metaTurno / HORAS_TURNO : 0);
+    : (esBolsasHora && f.bolsas > 0 ? f.bolsas : (metaTurno > 0 ? metaTurno / HORAS_TURNO : 0));
 
   const tiempo = calcTiempo(st.ini, st.fin, st.comida);
   const reales = Math.max(0, Math.floor(Number(st.bolsas) || 0));
@@ -81,15 +82,9 @@ function evaluarAvance(f, st) {
   if (metaTurno <= 0) {
     nota = "Falta cargar bolsas o envases_por_bolsa en Recetas para evaluar el avance.";
   } else if (tiempo.valido) {
-    if (Math.abs(tiempo.effH - HORAS_TURNO) < 0.01) {
-      esperadas = metaTurno;
-    } else if (f.envasesPorBolsa > 0 && s.teorico > 0) {
-      esperadas = Math.floor(Math.round(s.teorico * tiempo.effH) / f.envasesPorBolsa);
-    } else {
-      esperadas = Math.floor((metaTurno / HORAS_TURNO) * tiempo.effH);
-    }
-
-    pctEsperado = Math.min(100, Math.round((esperadas / metaTurno) * 100));
+    const esperadasRaw = Math.max(0, Math.min(metaTurno, (metaTurno * tiempo.effH) / HORAS_TURNO));
+    esperadas = Math.floor(esperadasRaw + 1e-9);
+    pctEsperado = Math.max(0, Math.min(100, Math.round((esperadasRaw / metaTurno) * 100)));
     diff = reales - esperadas;
 
     if (tiempo.effMin === 0 && st.comida) {
@@ -299,6 +294,18 @@ export function bindAvanceTurno(f) {
     if (ev.tiempo.valido && ev.metaTurno > 0) {
       elProgMark.hidden = false;
       elProgMark.style.left = `${ev.pctEsperado}%`;
+      const isLeft = ev.pctEsperado < 12;
+      const isRight = ev.pctEsperado > 88;
+      elProgMark.classList.toggle("align-left", isLeft);
+      elProgMark.classList.toggle("align-right", isRight);
+      const markLbl = elProgMark.querySelector("span");
+      if (markLbl) {
+        markLbl.style.transform = isLeft
+          ? "translateX(0)"
+          : isRight
+            ? "translateX(-100%)"
+            : "translateX(-50%)";
+      }
     } else {
       elProgMark.hidden = true;
     }
@@ -352,6 +359,7 @@ export function bindAvanceTurno(f) {
   inBolsas.addEventListener("input", () => { st.bolsas = Math.max(0, Math.floor(Number(inBolsas.value) || 0)); commit(true, "bolsas"); });
 
   $("#av-reset", box).addEventListener("click", () => {
+    if (!window.confirm("¿Reiniciar el avance de este turno?")) return;
     vib([20, 30, 20]);
     st.ini = ""; st.fin = ""; st.comida = false; st.bolsas = 0;
     inIni.value = ""; inFin.value = ""; inComida.checked = false; inBolsas.value = 0;

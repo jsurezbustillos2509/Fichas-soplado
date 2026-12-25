@@ -62,7 +62,10 @@ export function renderFicha(f, hmiRow, allFichas = []) {
   const machine = getMachine(f.layout);
   const esPet = getCategoriaByLayout(f.layout)?.id === "pet" || machine?.hasMolinero === false;
   const rolesDisponibles = esPet ? ROLES.filter((r) => r.id !== "molinero") : ROLES;
-  let activeRole = localStorage.getItem("fp-role") || "operador";
+  let activeRole = "operador";
+  try {
+    activeRole = localStorage.getItem("fp-role") || "operador";
+  } catch (e) {}
   if (!rolesDisponibles.some((r) => r.id === activeRole)) activeRole = "operador";
 
   $("#app").innerHTML = `
@@ -125,7 +128,7 @@ export function renderFicha(f, hmiRow, allFichas = []) {
         <div class="foot-info">
           <h2>Escanea para abrir esta ficha</h2>
           <code id="url">${esc(url)}</code>
-          <div class="meta">Ficha v${esc(f.version)} · ${dateEs(f.fecha)} · ${esc(f.maquina)} · SKU ${esc(f.sku)}</div>
+          <div class="meta">Ficha v${esc(f.version)} · ${esc(dateEs(f.fecha))} · ${esc(f.maquina)} · SKU ${esc(f.sku)}</div>
         </div>
       </div>
 

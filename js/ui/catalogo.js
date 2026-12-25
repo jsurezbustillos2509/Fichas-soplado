@@ -159,7 +159,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
             ${getMachineSvg(cat.id)}
           </div>
           <h3>Categoría ${esc(cat.titulo)} lista para crecer</h3>
-          <p>Todavía no hay máquinas ni SKUs registrados en <b>${esc(cat.titulo)}</b>. Cuando incorpores este equipo en planta, se conecta vía <code>js/machines/registry.js</code> y aparecerán aquí sus recetas técnicas.</p>
+          <p>Todavía no hay máquinas ni SKUs registrados en <b>${esc(cat.titulo)}</b>. Cuando ingeniería habilite esta línea, aquí verás sus recetas técnicas.</p>
           <a class="btn solid" href="#">← Volver a categorías</a>
         </div>`;
       return;

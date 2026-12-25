@@ -8,9 +8,26 @@ const MAX_RECENT = 6;
 const EMPTY_PLACEHOLDERS = new Set([".", "-", "—", "n/a", "na", "sin dato"]);
 
 // Conversores seguros de texto / número / booleano
+function normalizeNumericStr(v) {
+  const s = String(v ?? "").trim().replace(/\s+/g, "");
+  if (!s) return "";
+  if (s.includes(",") && s.includes(".")) {
+    return s.lastIndexOf(",") > s.lastIndexOf(".")
+      ? s.replace(/\./g, "").replace(/,/g, ".")
+      : s.replace(/,/g, "");
+  }
+  if (s.includes(",")) {
+    const parts = s.split(",");
+    if (parts.length === 2) return `${parts[0]}.${parts[1]}`;
+    const last = parts.pop();
+    return `${parts.join("")}.${last}`;
+  }
+  return s;
+}
+
 export const toNum = (v, def = 0) => {
   if (v === null || v === undefined || String(v).trim() === "") return def;
-  const parsed = Number(String(v).trim().replace(",", "."));
+  const parsed = Number(normalizeNumericStr(v));
   return Number.isFinite(parsed) ? parsed : def;
 };
 
@@ -18,7 +35,7 @@ export const numOrNull = (v) => {
   if (v === null || v === undefined) return null;
   const raw = String(v).trim();
   if (!raw || EMPTY_PLACEHOLDERS.has(raw.toLowerCase())) return null;
-  const parsed = Number(raw.replace(",", "."));
+  const parsed = Number(normalizeNumericStr(raw));
   return Number.isFinite(parsed) ? parsed : null;
 };
 
@@ -88,6 +105,11 @@ export function resolveFotoUrl(raw) {
 
 // ---------------- Descarga CSV & Caché resiliente ----------------
 function fetchCsv(url) {
+  if (typeof window === "undefined" || !window.Papa || typeof window.Papa.parse !== "function") {
+    return Promise.reject(
+      new Error("La librería CSV (PapaParse) no se cargó correctamente. Recarga la página o verifica tu conexión.")
+    );
+  }
   const cacheBusted = url + (url.includes("?") ? "&" : "?") + "_t=" + Date.now();
   return new Promise((resolve, reject) => {
     window.Papa.parse(cacheBusted, {
@@ -193,9 +215,40 @@ function mapRecetaRow(r) {
 }
 
 // ---------------- Completitud y campos faltantes ----------------
-export function getMissingFields(f) {
+const HMI_META_KEYS = new Set(["id", "sku", "maquina", "layout"]);
+
+export function countHmiParams(row) {
+  if (!row || typeof row !== "object") return 0;
+  let count = 0;
+  for (const [k, v] of Object.entries(row)) {
+    if (HMI_META_KEYS.has(k.trim().toLowerCase())) continue;
+    if (strOrNull(v) !== null) count++;
+  }
+  return count;
+}
+
+function getCachedHmiState(layout, id) {
+  if (id && localHmiRows.has(id)) {
+    return { loaded: true, row: localHmiRows.get(id) };
+  }
+  const key = String(layout || "").trim().toLowerCase();
+  if (!key) return { loaded: false, row: null };
+  if (hmiCache.has(key)) {
+    return { loaded: true, row: hmiCache.get(key).get(id) || null };
+  }
+  const stored = readStorageJson(CACHE_HMI_PREFIX + key);
+  if (stored && Array.isArray(stored.rows)) {
+    const map = new Map(stored.rows.map((r) => [String(r.id).trim(), r]));
+    hmiCache.set(key, map);
+    return { loaded: true, row: map.get(id) || null };
+  }
+  return { loaded: false, row: null };
+}
+
+export function getMissingFields(f, hmiRow) {
   const esPet = String(f.layout || "").trim().toLowerCase().startsWith("pet");
   const missing = [];
+  if (!f.maquina) missing.push("Máquina");
   if (!f.desc) missing.push("Descripción");
   if (!esPet && (f.ciclo === null || f.ciclo <= 0)) missing.push("Ciclo");
   if (f.moldes === null || f.moldes <= 0) missing.push("Moldes");
@@ -204,11 +257,35 @@ export function getMissingFields(f) {
   if (f.envasesPorBolsa === null || f.envasesPorBolsa <= 0) missing.push("Env/bolsa");
   if (!f.foto) missing.push("Foto");
   if (!esPet && (f.preparada?.mp1?.kg === null || f.preparada?.mp1?.kg <= 0)) missing.push("MP1");
+
+  if (hmiRow !== undefined) {
+    if (countHmiParams(hmiRow) === 0) missing.push("Parámetros HMI");
+  } else {
+    const cached = getCachedHmiState(f.layout, f.id);
+    if (cached.loaded && countHmiParams(cached.row) === 0) {
+      missing.push("Parámetros HMI");
+    }
+  }
   return missing;
 }
 
-export function isFichaIncompleta(f) {
-  return getMissingFields(f).length > 0;
+export function isFichaIncompleta(f, hmiRow) {
+  return getMissingFields(f, hmiRow).length > 0;
+}
+
+export function hasRecetasCache() {
+  if (recetasCache && recetasCache.length > 0) return true;
+  const stored = readStorageJson(CACHE_RECETAS_KEY);
+  return Boolean(stored && Array.isArray(stored.rows) && stored.rows.length > 0);
+}
+
+export function hasHmiCache(layout, id) {
+  if (id && localHmiRows.has(id)) return true;
+  const key = String(layout || "").trim().toLowerCase();
+  if (!key) return false;
+  if (hmiCache.has(key)) return true;
+  const stored = readStorageJson(CACHE_HMI_PREFIX + key);
+  return Boolean(stored && Array.isArray(stored.rows));
 }
 
 // ---------------- Mutaciones locales inmediatas ----------------
@@ -297,6 +374,17 @@ export async function loadHmiRow(layout, id, { force = false } = {}) {
 
   if (!force && hmiCache.has(key)) {
     return hmiCache.get(key).get(id) || {};
+  }
+
+  if (!force) {
+    const stored = readStorageJson(CACHE_HMI_PREFIX + key);
+    if (stored && Array.isArray(stored.rows)) {
+      const map = new Map(stored.rows.map((r) => [String(r.id).trim(), r]));
+      hmiCache.set(key, map);
+      // Refresco silencioso en segundo plano para mantener datos al día sin bloquear
+      fetchAndStoreHmi(key, url).catch(() => {});
+      return map.get(id) || {};
+    }
   }
 
   try {

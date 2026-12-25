@@ -1,5 +1,5 @@
 import { CATEGORIAS } from "./config.js";
-import { loadRecetas, loadHmiRow, refreshAllData, onSyncUpdate } from "./datos.js";
+import { loadRecetas, loadHmiRow, refreshAllData, onSyncUpdate, hasRecetasCache, hasHmiCache } from "./datos.js";
 import { $, toast } from "./ui/bloques.js";
 import { renderCategorias } from "./ui/categorias.js";
 import { renderCatalog } from "./ui/catalogo.js";
@@ -24,7 +24,10 @@ const THEME_META = {
   dark: { label: "Oscuro", icon: "☾" },
   auto: { label: "Auto", icon: "◐" }
 };
-let theme = localStorage.getItem("fp-theme") || "light";
+let theme = "light";
+try {
+  theme = localStorage.getItem("fp-theme") || "light";
+} catch (e) {}
 if (!THEMES.includes(theme)) theme = "light";
 
 function applyTheme() {
@@ -58,10 +61,22 @@ function updateSyncUi({ source, syncing }) {
   }
 }
 
+function hasActiveModalOrInput() {
+  if (document.querySelector("#ov.open, #cmd-ov.open, #sku-ov.open, #pin-ov.open, #crono-ov.open, #lb-ov.open, .ov.open")) {
+    return true;
+  }
+  const active = document.activeElement;
+  return Boolean(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+}
+
 onSyncUpdate((meta) => {
   updateSyncUi(meta);
   if (meta.fichas) FICHAS = meta.fichas;
   if (meta.updatedRecetas) {
+    if (hasActiveModalOrInput()) {
+      toast("Hay datos nuevos en Sheets (se verán al cerrar la ventana actual)");
+      return;
+    }
     currentId = null;
     route();
     toast("Catálogo actualizado desde Sheets");
@@ -107,9 +122,14 @@ async function route() {
     return;
   }
 
-  $("#app").innerHTML = skeletonFicha(f.maquina);
+  const cachedHmi = hasHmiCache(f.layout, f.id);
+  if (!cachedHmi) {
+    $("#app").innerHTML = skeletonFicha(f.maquina);
+  }
   try {
-    const hmiRow = await conMinimo(loadHmiRow(f.layout, f.id), 220);
+    const hmiRow = cachedHmi
+      ? await loadHmiRow(f.layout, f.id)
+      : await conMinimo(loadHmiRow(f.layout, f.id), 220);
     if (currentId !== key) return;
     renderFicha(f, hmiRow, FICHAS);
   } catch (err) {
@@ -122,9 +142,14 @@ async function route() {
 window.addEventListener("hashchange", route);
 
 async function init() {
-  $("#app").innerHTML = skeletonCatalog();
+  const cachedRecetas = hasRecetasCache();
+  if (!cachedRecetas) {
+    $("#app").innerHTML = skeletonCatalog();
+  }
   try {
-    FICHAS = await conMinimo(loadRecetas(), 280);
+    FICHAS = cachedRecetas
+      ? await loadRecetas()
+      : await conMinimo(loadRecetas(), 280);
     route();
   } catch (err) {
     $("#app").innerHTML = errorBox("No se pudieron cargar las recetas desde Google Sheets. Verifica tu conexión o publicación CSV.", "sk-retry");

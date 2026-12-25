@@ -24,26 +24,50 @@ function readVal(row, key, fallbackKey) {
   return null;
 }
 
+function safeUnitFactor(f) {
+  const factor = Number(f?.unidad?.factor);
+  return Number.isFinite(factor) && factor > 0 ? factor : 0.1;
+}
+
 function renderSection(sec, f, row) {
   const headerWrap = (content) => `<div class="hmi-section" id="hmi-sec-${esc(sec.id)}">${content}</div>`;
+  const factor = safeUnitFactor(f);
+  const unidadConfirmada = f.unidad?.confirmada === true;
+  const fichaSafe = { ...f, unidad: { ...(f.unidad || {}), factor } };
+  const hasCiclo = f.ciclo !== null && f.ciclo > 0;
 
   if (sec.type === "bars-single") {
     const items = sec.items.map((it) => [it.label, numOrNull(readVal(row, it.key))]);
-    const sub = f.ciclo !== null ? `A escala del ciclo de ${num(f.ciclo)} s` : "Ciclo por registrar";
-    const nota = `<span class="flag">UNIDAD POR CONFIRMAR</span>Se asume 1 unidad = ${num(f.unidad.factor)} s. Cada barra muestra la duración del temporizador; toca o pasa el cursor para ver el porcentaje del ciclo.`;
-    return headerWrap(`${secH(sec.tag, sec.title, sub)}${bloqueBarrasSimples(f, items, nota)}`);
+    const sub = hasCiclo ? `A escala del ciclo de ${num(f.ciclo)} s` : "Ciclo por registrar";
+    const nota = unidadConfirmada
+      ? `Escala confirmada: 1 unidad = ${num(factor)} s. Cada barra muestra la duración del temporizador; toca o pasa el cursor para ver el porcentaje del ciclo.`
+      : {
+          flag: "UNIDAD POR CONFIRMAR",
+          text: `Se asume 1 unidad = ${num(factor)} s. Cada barra muestra la duración del temporizador; toca o pasa el cursor para ver el porcentaje del ciclo.`
+        };
+    return headerWrap(`${secH(sec.tag, sec.title, sub)}${bloqueBarrasSimples(fichaSafe, items, nota)}`);
   }
 
   if (sec.type === "bars-double") {
     const items = sec.items.map((it) => [it.label, numOrNull(readVal(row, it.l)), numOrNull(readVal(row, it.r))]);
     const sampleNum = sec.sampleKey ? numOrNull(readVal(row, sec.sampleKey)) : null;
     const sampleVal = sampleNum !== null ? n1(sampleNum) : "—";
-    const sub = f.ciclo !== null ? `A escala del ciclo de ${num(f.ciclo)} s` : "Ciclo por registrar";
-    const notas = [
-      `<span class="flag">UNIDAD POR CONFIRMAR</span>La pantalla dice "Tiempo en Seg." pero los valores (ej. ${sampleVal}) no caben en un ciclo de ${num(f.ciclo)} s. Se asume 1 unidad = ${num(f.unidad.factor)} s.`,
-      `Las insignias Δ destacan automáticamente diferencias entre el lado izquierdo (L) y derecho (R).`
-    ];
-    return headerWrap(`${secH(sec.tag, sec.title, sub)}${bloqueBarrasDobles(f, items, notas)}`);
+    const sub = hasCiclo ? `A escala del ciclo de ${num(f.ciclo)} s` : "Ciclo por registrar";
+    const notas = unidadConfirmada
+      ? [
+          `Escala confirmada: 1 unidad = ${num(factor)} s.`,
+          `Las insignias Δ destacan automáticamente diferencias entre el lado izquierdo (L) y derecho (R).`
+        ]
+      : [
+          {
+            flag: "UNIDAD POR CONFIRMAR",
+            text: hasCiclo
+              ? `La pantalla dice "Tiempo en Seg." pero los valores (ej. ${sampleVal}) no caben en un ciclo de ${num(f.ciclo)} s. Se asume 1 unidad = ${num(factor)} s.`
+              : `La pantalla dice "Tiempo en Seg." pero los valores (ej. ${sampleVal}) corresponden a escala decimal (ciclo aún por registrar). Se asume 1 unidad = ${num(factor)} s.`
+          },
+          `Las insignias Δ destacan automáticamente diferencias entre el lado izquierdo (L) y derecho (R).`
+        ];
+    return headerWrap(`${secH(sec.tag, sec.title, sub)}${bloqueBarrasDobles(fichaSafe, items, notas)}`);
   }
 
   if (sec.type === "table-lr") {
@@ -132,9 +156,15 @@ function renderSection(sec, f, row) {
 
     let extraNote = "";
     if (sec.statusField) {
-      const estado = strOrNull(readVal(row, sec.statusField.key)) || sec.statusField.fixedValue;
+      const estado = strOrNull(readVal(row, sec.statusField.key)) || sec.statusField.defaultValue || sec.statusField.fixedValue || "Por registrar";
       const perilla = sec.perillaKey ? numOrNull(readVal(row, sec.perillaKey)) : null;
-      extraNote = `<p class="note">Estado del variador: <b>${esc(estado)}</b>.${perilla !== null ? ` La perilla se lee a ojo (≈ ${perilla} %).` : ""}</p>`;
+      extraNote += `<p class="note">Estado del variador: <b>${esc(estado)}</b>.${perilla !== null ? ` La perilla se lee a ojo (≈ ${perilla} %).` : ""}</p>`;
+    }
+    if (sec.noteField) {
+      const notaTxt = strOrNull(readVal(row, sec.noteField.key));
+      if (notaTxt) {
+        extraNote += `<p class="note">${esc(sec.noteField.label || "Nota")}: <b>${esc(notaTxt)}</b></p>`;
+      }
     }
     return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${bloqueTarjetas(items)}${extraNote}`);
   }
@@ -157,7 +187,29 @@ function renderSection(sec, f, row) {
           }
         }
       : null;
-    return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${bloqueHerramientas({ cabezal, agujas, pend: "Por registrar" })}`);
+
+    let cuelloExtraHtml = "";
+    if (sec.cabezal?.cuello) {
+      const cuelloRaw = readVal(row, sec.cabezal.cuello);
+      const cuelloNum = numOrNull(cuelloRaw);
+      const cuelloStr = strOrNull(cuelloRaw);
+      const cuelloVal = cuelloNum !== null ? num(cuelloNum) : cuelloStr ? esc(cuelloStr) : null;
+      cuelloExtraHtml = `
+        <div class="tooling-block" style="margin-top:10px">
+          <div class="tooling-head">
+            <span class="tooling-title">Cuello del Cabezal</span>
+            <span class="tooling-badge">CABEZAL · MM</span>
+          </div>
+          <div class="spec-mm${cuelloVal !== null ? " ok" : " pend"}">
+            <span class="spec-mm-lbl">Cuello</span>
+            ${cuelloVal !== null
+              ? `<div class="spec-mm-val">${cuelloVal}<small>mm</small></div>`
+              : `<div class="spec-mm-pend">Por registrar</div>`}
+          </div>
+        </div>`;
+    }
+
+    return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${bloqueHerramientas({ cabezal, agujas, pend: "Por registrar" })}${cuelloExtraHtml}`);
   }
 
   return "";

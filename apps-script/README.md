@@ -2,6 +2,13 @@
 
 Este directorio guarda la versión sincronizada del script que conecta la app web con tu hoja de cálculo **`BD_Fichas_Soplado`** para crear, clonar y actualizar fichas.
 
+## Mejoras incluidas en `Code.gs` v2.1
+
+1. **Formato texto plano (`@`) automático al escribir:** `writeRowWithFormats_()` aplica formato `@` antes de escribir valores en columnas de texto, códigos (`*_codigo`, `sku`, `id`), fechas, versiones, agujas (`agujas_*`) y herramientas (`herramientas_cono`, `herramientas_funda`, `herramientas_cuello`, `herramientas_*`), evitando que Google Sheets convierta medidas como `22.05` en fechas o códigos `500128.264` en enteros con separador de miles.
+2. **Protección contra inyección de fórmulas:** `sanitizeFormulaText_()` antepone `'` a valores de texto que inicien con `=`, `+`, `-`, `@`, `\t` o `\r` (manteniendo intactos los números válidos en columnas numéricas).
+3. **Actualización con *merge* no destructivo:** en modo `update`, las columnas existentes en Google Sheets que no vienen en el payload web preservan su valor actual (`existingRow[idx]`).
+4. **Allowlist estricta de acciones:** `doPost()` solo acepta `action: "create"` o `"update"`; cualquier otro valor responde `{ ok: false, error: "INVALID_ACTION" }`.
+
 ## Mejoras incluidas en `Code.gs` v2.0
 
 1. **Carpeta de fotos actualizada (`img/envases/`):** `CONFIG.GITHUB_RAW_BASE` apunta ahora a `https://raw.githubusercontent.com/jsurezbustillos2509/Fichas-soplado/main/img/envases/` y `normalizeFoto_()` convierte automáticamente nombres sueltos (`500128.320.jpg`) o enlaces viejos de la raíz hacia la carpeta nueva.
