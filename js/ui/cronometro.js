@@ -1,5 +1,7 @@
 import { $, esc, num, n1, stats, toast } from "./bloques.js";
 
+const HORAS_TURNO = 7.2;
+
 const vib = (pat = 30) => {
   try { if (navigator.vibrate) navigator.vibrate(pat); } catch (e) {}
 };
@@ -40,46 +42,54 @@ function formatHora(ts) {
 
 function evaluarCiclo(f, cicloReal) {
   const std = f.ciclo > 0 ? f.ciclo : 0;
+  const hasStd = std > 0;
   const med = +Number(cicloReal).toFixed(1);
-  const diff = +(med - std).toFixed(1);
+  const diff = hasStd ? +(med - std).toFixed(1) : null;
   const s = stats(f);
 
   // Semáforo Andon: +1,0 s o más lento SIEMPRE marca rojo
   let clase = "ok";
   let etiqueta = "ÓPTIMO · EN RANGO";
   let aviso = "La máquina está corriendo dentro del ciclo estándar.";
-  if (std > 0 && diff >= 1) {
+  if (!hasStd) {
+    clase = "warn";
+    etiqueta = "SIN ESTÁNDAR";
+    aviso = "Esta ficha no tiene ciclo estándar cargado. Registra el ciclo estándar para evaluar el ritmo.";
+  } else if (diff >= 1) {
     clase = "bad";
     etiqueta = "LENTO · FUERA DE ESTÁNDAR";
     aviso = "1 s o más lento genera pérdida directa de bolsas. Avisar a mecánica.";
-  } else if (std > 0 && diff > 0.2) {
+  } else if (diff > 0.2) {
     clase = "warn";
     etiqueta = "ATENCIÓN · LIGERAMENTE LENTO";
     aviso = "Debajo de 1 s de retraso, pero conviene vigilar el ritmo.";
   }
 
   // Proyección real vs meta de turno (7.2 h)
+  const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
   const metaBolsas = f.bolsas > 0
-    ? Math.floor(f.bolsas)
-    : (f.envasesPorBolsa > 0 && s.teorico > 0 ? Math.floor((s.teorico * 7.2) / f.envasesPorBolsa) : 0);
+    ? Math.floor(esBolsasHora ? f.bolsas * HORAS_TURNO : f.bolsas)
+    : (f.envasesPorBolsa > 0 && s.teorico > 0 ? Math.floor((s.teorico * HORAS_TURNO) / f.envasesPorBolsa) : 0);
 
   let proyBolsas = 0;
   if (med > 0) {
     if (f.envasesPorBolsa > 0 && s.porCiclo > 0) {
-      const envTurnoReal = ((7.2 * 3600) / med) * s.porCiclo;
+      const envTurnoReal = ((HORAS_TURNO * 3600) / med) * s.porCiclo;
       proyBolsas = Math.floor(envTurnoReal / f.envasesPorBolsa);
-    } else if (metaBolsas > 0 && std > 0) {
+    } else if (metaBolsas > 0 && hasStd) {
       proyBolsas = Math.floor(metaBolsas * (std / med));
     }
   }
 
-  const diffBolsas = metaBolsas > 0 ? proyBolsas - metaBolsas : 0;
-  const diffSegTxt = `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${n1(Math.abs(diff))} s`;
-  const diffBolsasTxt = metaBolsas > 0
+  const diffBolsas = metaBolsas > 0 && proyBolsas > 0 ? proyBolsas - metaBolsas : 0;
+  const diffSegTxt = hasStd
+    ? `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${n1(Math.abs(diff))} s`
+    : "sin estándar";
+  const diffBolsasTxt = metaBolsas > 0 && proyBolsas > 0
     ? (diffBolsas > 0 ? `+${diffBolsas} bolsas vs. meta` : diffBolsas < 0 ? `${diffBolsas} bolsas vs. meta` : "En meta exacta")
-    : "Sin meta cargada";
+    : (metaBolsas > 0 ? "Sin proyección" : "Sin meta cargada");
 
-  return { std, med, diff, clase, etiqueta, aviso, metaBolsas, proyBolsas, diffBolsas, diffSegTxt, diffBolsasTxt };
+  return { std, hasStd, med, diff, clase, etiqueta, aviso, metaBolsas, proyBolsas, diffBolsas, diffSegTxt, diffBolsasTxt };
 }
 
 function buildPanelInner(f) {
@@ -111,12 +121,12 @@ function buildPanelInner(f) {
 
       <div class="andon-grid">
         <div class="andon-kpi">
-          <span class="k-code">CICLO MEDIDO VS. ESTÁNDAR (${num(ev.std)} s)</span>
-          <span class="k-val" data-andon-val>${n1(ev.med)} <small>s (${ev.diffSegTxt})</small></span>
+          <span class="k-code">${ev.hasStd ? `CICLO MEDIDO VS. ESTÁNDAR (${num(ev.std)} s)` : "CICLO MEDIDO (SIN ESTÁNDAR)"}</span>
+          <span class="k-val" data-andon-val>${n1(ev.med)} <small>s${ev.hasStd ? ` (${ev.diffSegTxt})` : ""}</small></span>
         </div>
         <div class="andon-kpi">
           <span class="k-code">PROYECCIÓN TURNO 7,2 H (META: ${ev.metaBolsas || "—"})</span>
-          <span class="k-val" data-andon-val>${ev.metaBolsas ? `${ev.proyBolsas} <small>bolsas (${ev.diffBolsasTxt})</small>` : "—"}</span>
+          <span class="k-val" data-andon-val>${ev.metaBolsas && ev.proyBolsas > 0 ? `${ev.proyBolsas} <small>bolsas (${ev.diffBolsasTxt})</small>` : "—"}</span>
         </div>
       </div>
       <p class="andon-note">${ev.aviso}</p>
@@ -180,6 +190,7 @@ export function bindCronoPanel(f) {
     const act = btn.dataset.crono;
     if (act === "open") openCronoModal(f, () => refreshHost(true));
     else if (act === "clear") {
+      if (!window.confirm("¿Borrar la medición de ciclo guardada?")) return;
       clearCiclo(f.id);
       refreshHost(false);
       toast("Medición eliminada");
@@ -255,19 +266,29 @@ function openCronoModal(f, onSaved) {
     const offset = C * (1 - ratio);
     elArc.setAttribute("stroke-dashoffset", offset.toFixed(2));
 
-    let state = "ok";
     if (f.ciclo > 0) {
+      let state = "ok";
       if (seg - f.ciclo >= 1) state = "bad";
       else if (seg - f.ciclo > 0.2) state = "warn";
+      elDial.dataset.state = state;
+    } else {
+      delete elDial.dataset.state;
     }
-    elDial.dataset.state = state;
 
     if (f.ciclo > 0 && seg > 0.5) {
       elLiveDelta.hidden = false;
       const diff = +(seg - f.ciclo).toFixed(1);
-      elLiveDelta.textContent = diff <= 0
-        ? `Quedan ${n1(Math.abs(diff))} s`
-        : `+${n1(diff)} s sobre estándar`;
+      if (estado === "done") {
+        const sign = diff > 0 ? "+" : diff < 0 ? "−" : "";
+        elLiveDelta.textContent = `Δ vs. est.: ${sign}${n1(Math.abs(diff))} s`;
+      } else {
+        elLiveDelta.textContent = diff <= 0
+          ? `Quedan ${n1(Math.abs(diff))} s`
+          : `+${n1(diff)} s sobre estándar`;
+      }
+    } else if (estado === "done") {
+      elLiveDelta.hidden = false;
+      elLiveDelta.textContent = "Detenido";
     } else {
       elLiveDelta.hidden = true;
     }
@@ -330,12 +351,12 @@ function openCronoModal(f, onSaved) {
       <div class="andon ${ev.clase} role-anim">
         <div class="andon-top">
           <span class="pill ${ev.clase}">${ev.etiqueta}</span>
-          <span class="andon-meta">${ev.diffSegTxt} vs. estándar</span>
+          <span class="andon-meta">${ev.hasStd ? `${ev.diffSegTxt} vs. estándar` : "Sin ciclo estándar"}</span>
         </div>
         <div class="andon-grid">
           <div class="andon-kpi">
             <span class="k-code">PROYECCIÓN 7,2 H</span>
-            <span class="k-val">${ev.metaBolsas ? `${ev.proyBolsas} <small>bolsas</small>` : "—"}</span>
+            <span class="k-val">${ev.metaBolsas && ev.proyBolsas > 0 ? `${ev.proyBolsas} <small>bolsas</small>` : "—"}</span>
           </div>
           <div class="andon-kpi">
             <span class="k-code">VS. META (${ev.metaBolsas || "—"})</span>

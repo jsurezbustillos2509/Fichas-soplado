@@ -1,5 +1,52 @@
 import { $, esc, toast } from "./bloques.js";
 
+function sanitizeFilename(raw) {
+  return String(raw || "ficha")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\/\\:*?"<>|\s]+/g, "-")
+    .replace(/[^a-zA-Z0-9._-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "") || "ficha";
+}
+
+function dataUrlToBlob(dataUrl) {
+  const parts = String(dataUrl || "").split(",");
+  if (parts.length < 2) throw new Error("dataUrl inválido");
+  const mimeMatch = parts[0].match(/:(.*?);/);
+  const mime = mimeMatch ? mimeMatch[1] : "image/png";
+  const bin = atob(parts[1]);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function waitFontsReady(timeoutMs = 2000) {
+  if (!document.fonts || !document.fonts.ready) return Promise.resolve();
+  return Promise.race([
+    document.fonts.ready.catch(() => {}),
+    new Promise((res) => setTimeout(res, timeoutMs))
+  ]);
+}
+
+function waitImagesDecoded(root) {
+  const imgs = [...root.querySelectorAll("img")];
+  return Promise.all(
+    imgs.map((im) => {
+      const waitLoad = im.complete
+        ? Promise.resolve()
+        : new Promise((res) => {
+            im.addEventListener("load", res, { once: true });
+            im.addEventListener("error", res, { once: true });
+          });
+      return waitLoad.then(() =>
+        typeof im.decode === "function" ? im.decode().catch(() => {}) : undefined
+      );
+    })
+  );
+}
+
 export function closeOverlay() {
   const b = $("#ovbox");
   if (!b) return;
@@ -10,39 +57,102 @@ export function closeOverlay() {
   b.innerHTML = "";
 }
 
-function showOverlay(blob, name) {
+function showOverlay(blob, name, f) {
   const u = URL.createObjectURL(blob);
+  const kb = Math.max(1, Math.round(blob.size / 1024));
+  let shareFile = null;
+  let canShareFile = false;
+
+  try {
+    if (typeof File === "function") {
+      shareFile = new File([blob], name, { type: "image/png" });
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [shareFile] })
+      ) {
+        canShareFile = true;
+      }
+    }
+  } catch (e) {
+    canShareFile = false;
+  }
+
+  const shareBtnHtml = canShareFile
+    ? `<button class="btn solid" id="ov-share" type="button">Compartir por WhatsApp</button>`
+    : "";
+  const downloadBtnCls = canShareFile ? "btn" : "btn solid";
+
   $("#ovbox").innerHTML = `
-    <div class="ov" id="ov" role="dialog" aria-modal="true" aria-label="Imagen de la ficha">
+    <div class="ov open" id="ov" role="dialog" aria-modal="true" aria-label="Imagen de la ficha">
       <div class="ovin">
         <div class="crono-head">
           <div>
-            <span class="sk-tag">EXPORTACIÓN PNG</span>
+            <span class="sk-tag">EXPORTACIÓN PNG · 960 PX</span>
             <h3>Lista para compartir</h3>
           </div>
           <button class="btn ghost crono-close" id="ovx-top" type="button" aria-label="Cerrar">✕</button>
         </div>
-        <p class="note" style="margin:0 0 10px">Mantén presionada la imagen para guardarla o compartirla por WhatsApp.</p>
+        <p class="note" style="margin:0 0 10px">${
+          canShareFile
+            ? "Comparte la ficha directamente por WhatsApp o descárgala en PNG."
+            : "Mantén presionada la imagen o descárgala para compartirla por WhatsApp."
+        }</p>
         <div class="ov-img-wrap">
           <img src="${u}" data-u="${u}" alt="Ficha lista para compartir">
         </div>
         <div class="ovb">
-          <a class="btn solid" href="${u}" download="${esc(name)}">Descargar PNG</a>
+          ${shareBtnHtml}
+          <a class="${downloadBtnCls}" href="${u}" download="${esc(name)}">Descargar PNG (${kb} KB)</a>
+          <button class="btn" id="ov-print" type="button">Imprimir A4</button>
           <button class="btn" id="ovx" type="button">Cerrar</button>
         </div>
       </div>
     </div>`;
+
   $("#ovx").addEventListener("click", closeOverlay);
   $("#ovx-top").addEventListener("click", closeOverlay);
   $("#ov").addEventListener("click", (e) => { if (e.target.id === "ov") closeOverlay(); });
+
+  const printBtn = $("#ov-print");
+  if (printBtn) {
+    printBtn.addEventListener("click", () => {
+      closeOverlay();
+      setTimeout(() => window.print(), 60);
+    });
+  }
+
+  const shareBtn = $("#ov-share");
+  if (shareBtn && shareFile) {
+    shareBtn.addEventListener("click", async () => {
+      try {
+        await navigator.share({
+          files: [shareFile],
+          title: `Ficha ${f?.sku || ""} · ${f?.maquina || ""}`.trim(),
+          text: f?.descripcion ? `Ficha técnica ${f.sku} — ${f.descripcion}` : `Ficha técnica ${f?.sku || ""}`
+        });
+      } catch (err) {
+        if (err && err.name !== "AbortError") {
+          toast("No se pudo abrir el menú de compartir");
+        }
+      }
+    });
+  }
 }
 
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOverlay(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const ov = $("#ov");
+  if (ov && ov.classList.contains("open")) {
+    closeOverlay();
+  }
+});
 
 export async function saveImage(f, roleKey = "todo") {
   const btn = $("#img");
   const node = $("#sheet");
-  if (!btn || !node || !window.htmlToImage) {
+  if (!btn || !node || !window.htmlToImage || typeof window.htmlToImage.toPng !== "function") {
     toast("No se pudo iniciar el exportador de imagen");
     return;
   }
@@ -51,29 +161,55 @@ export async function saveImage(f, roleKey = "todo") {
   btn.disabled = true;
   btn.textContent = "Generando...";
 
+  let stage = null;
   try {
-    if (document.fonts && document.fonts.ready) await document.fonts.ready;
-    const imgs = [...node.querySelectorAll("img")];
-    await Promise.all(
-      imgs.map((im) =>
-        im.complete ? Promise.resolve() : new Promise((res) => { im.onload = res; im.onerror = res; })
-      )
-    );
+    stage = document.createElement("div");
+    stage.className = "export-stage";
+    stage.setAttribute("data-theme", "light");
+    stage.setAttribute("data-exporting", "true");
+    stage.setAttribute("aria-hidden", "true");
 
-    const bg = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim() || "#FFFFFF";
-    const blob = await window.htmlToImage.toBlob(node, {
-      backgroundColor: bg,
-      pixelRatio: 2,
-      cacheBust: false,
-      filter: (el) => !(el.dataset && el.dataset.noExport === "true")
+    const clone = node.cloneNode(true);
+    clone.removeAttribute("id");
+    clone.setAttribute("data-theme", "light");
+    clone.setAttribute("data-exporting", "true");
+
+    clone.querySelectorAll('.calc-controls, #mol-slider, [data-no-export="true"]').forEach((el) => {
+      el.style.display = "none";
     });
 
-    if (!blob) throw new Error("sin imagen");
-    const name = `ficha-${f.sku.replace(/\./g, "-")}-${f.maquina}-${roleKey}.png`;
-    showOverlay(blob, name);
+    stage.appendChild(clone);
+    document.body.appendChild(stage);
+
+    await waitFontsReady(2000);
+    await waitImagesDecoded(clone);
+
+    const dataUrl = await window.htmlToImage.toPng(clone, {
+      backgroundColor: "#FFFFFF",
+      width: 960,
+      pixelRatio: Math.min(window.devicePixelRatio || 1.5, 1.5),
+      cacheBust: false,
+      filter: (el) => {
+        if (!el || el.nodeType !== 1) return true;
+        if (el.dataset && el.dataset.noExport === "true") return false;
+        if (el.id === "mol-slider") return false;
+        if (el.classList && el.classList.contains("calc-controls")) return false;
+        return true;
+      }
+    });
+
+    const blob = dataUrlToBlob(dataUrl);
+    if (!blob || !blob.size) throw new Error("sin imagen");
+
+    const rawBase = `ficha-${String(f?.sku || "sin-sku").replace(/\./g, "-")}-${f?.maquina || "maq"}-${roleKey}`;
+    const name = `${sanitizeFilename(rawBase)}.png`;
+    showOverlay(blob, name, f);
   } catch (e) {
     toast("No se pudo generar la imagen. Inténtalo otra vez");
   } finally {
+    if (stage && stage.parentNode) {
+      stage.parentNode.removeChild(stage);
+    }
     btn.disabled = false;
     btn.textContent = oldTxt;
   }

@@ -7,34 +7,66 @@ let activeIdx = 0;
 let currentResults = [];
 let selectedMaq = "";
 
+function norm(s) {
+  return String(s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 function highlight(text, query) {
-  const safe = esc(text);
-  if (!query) return safe;
-  const escapedQ = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  try {
-    return safe.replace(new RegExp(`(${escapedQ})`, "ig"), "<mark>$1</mark>");
-  } catch (e) {
-    return safe;
+  const raw = String(text ?? "");
+  const nq = norm(query);
+  if (!nq) return esc(raw);
+
+  let normStr = "";
+  const idxMap = [];
+  for (let i = 0; i < raw.length; i++) {
+    const piece = raw[i].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    for (let j = 0; j < piece.length; j++) {
+      normStr += piece[j];
+      idxMap.push(i);
+    }
   }
+
+  let out = "";
+  let lastRaw = 0;
+  let pos = 0;
+  while (pos <= normStr.length - nq.length) {
+    const hit = normStr.indexOf(nq, pos);
+    if (hit === -1) break;
+    const rawStart = idxMap[hit];
+    let rawEnd = idxMap[hit + nq.length - 1] + 1;
+    while (rawEnd < raw.length && /[\u0300-\u036f]/.test(raw[rawEnd])) rawEnd++;
+    if (rawStart >= lastRaw) {
+      out += esc(raw.slice(lastRaw, rawStart));
+      out += `<mark>${esc(raw.slice(rawStart, rawEnd))}</mark>`;
+      lastRaw = rawEnd;
+    }
+    pos = hit + nq.length;
+  }
+  out += esc(raw.slice(lastRaw));
+  return out;
 }
 
 function buildHaystack(f) {
-  return [
-    f.sku,
-    f.desc,
-    f.maquina,
-    f.layout,
-    f.observaciones,
-    f.preparada?.mp1?.nombre,
-    f.preparada?.mp1?.codigo,
-    f.preparada?.mp2?.nombre,
-    f.preparada?.mp2?.codigo,
-    f.preparada?.master?.nombre,
-    f.preparada?.master?.codigo
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
+  return norm(
+    [
+      f.sku,
+      f.desc,
+      f.maquina,
+      f.layout,
+      f.observaciones,
+      f.preparada?.mp1?.nombre,
+      f.preparada?.mp1?.codigo,
+      f.preparada?.mp2?.nombre,
+      f.preparada?.mp2?.codigo,
+      f.preparada?.master?.nombre,
+      f.preparada?.master?.codigo
+    ]
+      .filter(Boolean)
+      .join(" ")
+  );
 }
 
 export function closeGlobalSearch() {
@@ -92,14 +124,23 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
   const resEl = $("#cmd-results", host);
 
   const renderResults = () => {
-    const q = input.value.trim().toLowerCase();
+    const q = norm(input.value.trim());
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-    currentResults = fichas.filter((f) => {
-      if (selectedMaq && f.maquina !== selectedMaq) return false;
+    const queryMatches = fichas.filter((f) => {
       if (!tokens.length) return true;
       const hay = buildHaystack(f);
       return tokens.every((tk) => hay.includes(tk));
     });
+
+    host.querySelectorAll("[data-cmaq]").forEach((btn) => {
+      const m = btn.dataset.cmaq;
+      const cnt = m ? queryMatches.filter((x) => x.maquina === m).length : queryMatches.length;
+      btn.textContent = `${m || "Todas"} (${cnt})`;
+    });
+
+    currentResults = selectedMaq
+      ? queryMatches.filter((f) => f.maquina === selectedMaq)
+      : queryMatches;
 
     if (activeIdx >= currentResults.length) activeIdx = Math.max(0, currentResults.length - 1);
 

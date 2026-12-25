@@ -2,6 +2,7 @@ import {
   URL_GUARDAR_SKU,
   PIN_ADMIN,
   MACHINES,
+  getMachine,
   getMachineFormSections
 } from "../config.js";
 import {
@@ -16,6 +17,24 @@ import { $, esc, toast } from "./bloques.js";
 
 const SESSION_KEY = "fp-admin-unlock";
 const SESSION_MS = 30 * 60 * 1000;
+
+function normalizeDecimalInput(val) {
+  const s = String(val ?? "").trim();
+  if (!s) return "";
+  if (/^-?[\d\s.,]+$/.test(s) && s.includes(",")) {
+    const compact = s.replace(/\s+/g, "");
+    if (compact.includes(".") && compact.includes(",")) {
+      return compact.lastIndexOf(",") > compact.lastIndexOf(".")
+        ? compact.replace(/\./g, "").replace(/,/g, ".")
+        : compact.replace(/,/g, "");
+    }
+    const parts = compact.split(",");
+    if (parts.length === 2) return `${parts[0]}.${parts[1]}`;
+    const last = parts.pop();
+    return `${parts.join("")}.${last}`;
+  }
+  return s;
+}
 
 function buildSkuId(sku) {
   const clean = String(sku || "")
@@ -141,7 +160,7 @@ function openFormModal(opts) {
   const hmiRow = opts.hmiRow || {};
   const fichas = opts.fichas || [];
   const ov = $("#ovbox");
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/La_Paz" }).format(new Date());
 
   const modalTag = isEdit ? "EDITAR / COMPLETAR FICHA" : isClone ? "CLONAR FICHA EXISTENTE" : "NUEVA FICHA DE PROCESO";
   const modalTitle = isEdit
@@ -460,12 +479,47 @@ function openFormModal(opts) {
       hmiInput.value = info.hmiDefault;
     }
 
-    const sections = getMachineFormSections(layout);
-    if (!sections.length) {
+    const machine = getMachine(layout);
+    const rawSections = getMachineFormSections(layout);
+    if (!rawSections.length) {
       hmiContainer.innerHTML = `<div class="empty" style="margin-top:8px">Selecciona una <b>Máquina</b> arriba para desplegar su planilla de parámetros HMI.</div>`;
       updateProgress();
       return;
     }
+
+    const sections = rawSections.map((sec) => {
+      const mSec = machine?.sections?.find((s) => s.id === sec.id);
+      const fields = sec.fields.map((fld) => {
+        if (mSec?.statusField && fld.key === mSec.statusField.key && mSec.statusField.readonly === false) {
+          return {
+            ...fld,
+            label: mSec.statusField.label || fld.label.replace(/\s*\(Fijo\)\s*$/i, ""),
+            fixedValue: undefined,
+            defaultValue: mSec.statusField.defaultValue ?? fld.fixedValue,
+            readonly: false
+          };
+        }
+        return fld;
+      });
+
+      if (mSec?.noteField && !fields.some((f) => f.key === mSec.noteField.key)) {
+        fields.push({
+          key: mSec.noteField.key,
+          label: mSec.noteField.label || "Nota",
+          type: "text",
+          placeholder: mSec.noteField.placeholder || "Por registrar"
+        });
+      }
+
+      if (mSec?.cabezal?.cuello && !fields.some((f) => f.key === mSec.cabezal.cuello)) {
+        const fundaIdx = fields.findIndex((f) => f.key === mSec.cabezal.funda);
+        const cuelloField = { key: mSec.cabezal.cuello, label: "Cabezal · Cuello (mm)", type: "num" };
+        if (fundaIdx !== -1) fields.splice(fundaIdx + 1, 0, cuelloField);
+        else fields.push(cuelloField);
+      }
+
+      return { ...sec, fields };
+    });
 
     hmiContainer.innerHTML = sections
       .map(
@@ -490,11 +544,14 @@ function openFormModal(opts) {
                     </select>
                   </div>`;
               }
-              const fixedAttr = fld.fixedValue ? ` value="${esc(fld.fixedValue)}" readonly` : "";
+              const valAttr = fld.fixedValue
+                ? ` value="${esc(fld.fixedValue)}"${fld.readonly === false ? "" : " readonly"}`
+                : (!isEdit && !isClone && fld.defaultValue ? ` value="${esc(fld.defaultValue)}"` : "");
+              const ph = fld.placeholder || "Por registrar";
               return `
                 <div class="field">
                   <label for="h-${esc(fld.key)}">${esc(fld.label)}</label>
-                  <input id="h-${esc(fld.key)}" name="${esc(fld.key)}" data-scope="hmi" type="text"${fld.type === "num" ? ' inputmode="decimal"' : ""}${fixedAttr} placeholder="Por registrar">
+                  <input id="h-${esc(fld.key)}" name="${esc(fld.key)}" data-scope="hmi" type="text"${fld.type === "num" ? ' inputmode="decimal"' : ""}${valAttr} placeholder="${esc(ph)}">
                 </div>`;
             })
             .join("")}
@@ -580,6 +637,14 @@ function openFormModal(opts) {
     const sku = isEdit ? ficha.sku : skuInput.value.trim();
     const id = isEdit ? ficha.id : buildSkuId(sku);
 
+    const existingFactor = Number(ficha?.unidad?.factor);
+    const unidadFactor = isEdit && Number.isFinite(existingFactor) && existingFactor > 0
+      ? String(existingFactor)
+      : "0.1";
+    const unidadConfirmada = isEdit
+      ? (ficha?.unidad?.confirmada === true ? "TRUE" : "FALSE")
+      : "FALSE";
+
     const receta = {
       id,
       layout,
@@ -587,16 +652,23 @@ function openFormModal(opts) {
       maquina: isEdit ? ficha.maquina : (maqObj ? maqObj.maquina : layout.toUpperCase()),
       fecha: hoy,
       version: isEdit ? (ficha.version || "1.0") : "1.0",
-      unidad_factor: "0.1",
-      unidad_confirmada: "FALSE",
+      unidad_factor: unidadFactor,
+      unidad_confirmada: unidadConfirmada,
       leyenda: isEdit && Array.isArray(ficha.leyenda) ? ficha.leyenda.join(" | ") : ""
     };
 
     const hmi = { id, sku };
 
+    const readInputValue = (el) => {
+      const mode = (el.getAttribute("inputmode") || "").toLowerCase();
+      return mode === "decimal" || mode === "numeric"
+        ? normalizeDecimalInput(el.value)
+        : el.value.trim();
+    };
+
     form.querySelectorAll("[data-scope='receta']").forEach((el) => {
       if (el.name && el.name !== "layout" && el.name !== "sku") {
-        receta[el.name] = el.value.trim();
+        receta[el.name] = readInputValue(el);
       }
     });
 
@@ -605,7 +677,7 @@ function openFormModal(opts) {
     }
 
     form.querySelectorAll("[data-scope='hmi']").forEach((el) => {
-      if (el.name) hmi[el.name] = el.value.trim();
+      if (el.name) hmi[el.name] = readInputValue(el);
     });
 
     return {

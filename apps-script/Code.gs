@@ -22,18 +22,23 @@ const CAMPOS_TEXTO = new Set([
   "mp1_nombre", "mp1_codigo", "mp2_nombre", "mp2_codigo",
   "master_nombre", "master_codigo", "manga_estado", "manga_nota",
   "agujas_L_casquillo", "agujas_L_cuchilla", "agujas_L_cuello",
-  "agujas_R_casquillo", "agujas_R_cuchilla", "agujas_R_cuello"
+  "agujas_R_casquillo", "agujas_R_cuchilla", "agujas_R_cuello",
+  "herramientas_cono", "herramientas_funda", "herramientas_cuello"
 ]);
+
+const CAMPOS_TEXTO_REGEX = /(_codigo|^agujas_|^herramientas_)/i;
 
 const CAMPOS_BOOL = new Set([
   "unidad_confirmada",
   "calef_cuchilla", "calef_turbina_1", "calef_turbina_2", "calef_turbina_3"
 ]);
 
+const ALLOWED_ACTIONS = new Set(["create", "update"]);
+
 const PLACEHOLDERS_VACIOS = new Set([".", "-", "—", "n/a", "na"]);
 
 function doGet() {
-  return jsonOut_({ ok: true, servicio: "Fichas Soplado API", version: "2.0" });
+  return jsonOut_({ ok: true, servicio: "Fichas Soplado API", version: "2.1" });
 }
 
 function doPost(e) {
@@ -46,10 +51,18 @@ function doPost(e) {
     }
 
     const payload = JSON.parse(e.postData.contents);
-    const action = String(payload.action || "create").trim().toLowerCase();
 
     if (String(payload.pin || "").trim() !== String(CONFIG.PIN_ADMIN)) {
       return jsonOut_({ ok: false, error: "INVALID_PIN", message: "PIN incorrecto." });
+    }
+
+    const action = String(payload.action || "").trim().toLowerCase();
+    if (!ALLOWED_ACTIONS.has(action)) {
+      return jsonOut_({
+        ok: false,
+        error: "INVALID_ACTION",
+        message: "Acción no válida: " + (action || "(vacía)")
+      });
     }
 
     const receta = payload.receta || {};
@@ -90,20 +103,24 @@ function doPost(e) {
     }
 
     const rowIndexReceta = findRowById_(sheetRecetas, id);
-    const filaReceta = buildRowFromHeaders_(sheetRecetas, receta);
-    const filaHmi = buildRowFromHeaders_(sheetHmi, hmi);
 
     if (action === "update") {
       if (rowIndexReceta === -1) {
         return jsonOut_({ ok: false, error: "NOT_FOUND", message: "No se encontró el ID " + id + " para actualizar." });
       }
-      sheetRecetas.getRange(rowIndexReceta, 1, 1, filaReceta.length).setValues([filaReceta]);
+
+      const existingReceta = getRowValues_(sheetRecetas, rowIndexReceta);
+      const builtReceta = buildRowFromHeaders_(sheetRecetas, receta, existingReceta);
+      writeRowWithFormats_(sheetRecetas, rowIndexReceta, builtReceta.headers, builtReceta.values);
 
       const rowIndexHmi = findRowById_(sheetHmi, id);
       if (rowIndexHmi !== -1) {
-        sheetHmi.getRange(rowIndexHmi, 1, 1, filaHmi.length).setValues([filaHmi]);
+        const existingHmi = getRowValues_(sheetHmi, rowIndexHmi);
+        const builtHmi = buildRowFromHeaders_(sheetHmi, hmi, existingHmi);
+        writeRowWithFormats_(sheetHmi, rowIndexHmi, builtHmi.headers, builtHmi.values);
       } else {
-        appendCleanRow_(sheetHmi, filaHmi);
+        const builtHmiNew = buildRowFromHeaders_(sheetHmi, hmi, null);
+        appendCleanRow_(sheetHmi, builtHmiNew.headers, builtHmiNew.values);
       }
 
       return jsonOut_({ ok: true, mode: "update", id: id, sku: sku, layout: layout });
@@ -118,8 +135,10 @@ function doPost(e) {
       });
     }
 
-    appendCleanRow_(sheetRecetas, filaReceta);
-    appendCleanRow_(sheetHmi, filaHmi);
+    const builtRecetaNew = buildRowFromHeaders_(sheetRecetas, receta, null);
+    const builtHmiNew = buildRowFromHeaders_(sheetHmi, hmi, null);
+    appendCleanRow_(sheetRecetas, builtRecetaNew.headers, builtRecetaNew.values);
+    appendCleanRow_(sheetHmi, builtHmiNew.headers, builtHmiNew.values);
 
     return jsonOut_({ ok: true, mode: "create", id: id, sku: sku, layout: layout });
 
@@ -132,6 +151,17 @@ function doPost(e) {
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }
+}
+
+function isCampoTexto_(key) {
+  return CAMPOS_TEXTO.has(key) || CAMPOS_TEXTO_REGEX.test(key);
+}
+
+function sanitizeFormulaText_(str) {
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
 }
 
 /**
@@ -204,16 +234,27 @@ function findRowById_(sheet, targetId) {
   return -1;
 }
 
-function buildRowFromHeaders_(sheet, dataObj) {
+function getRowValues_(sheet, rowIndex) {
+  const lastCol = sheet.getLastColumn();
+  if (lastCol < 1) return [];
+  return sheet.getRange(rowIndex, 1, 1, lastCol).getValues()[0];
+}
+
+function buildRowFromHeaders_(sheet, dataObj, existingRow) {
   const lastCol = sheet.getLastColumn();
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
 
-  return headers.map(function(rawHeader) {
+  const values = headers.map(function(rawHeader, idx) {
     const key = String(rawHeader || "").trim();
-    if (!key) return "";
+    if (!key) return existingRow ? existingRow[idx] : "";
+
+    if (existingRow && !Object.prototype.hasOwnProperty.call(dataObj, key)) {
+      return existingRow[idx];
+    }
 
     const val = Object.prototype.hasOwnProperty.call(dataObj, key) ? dataObj[key] : "";
-    const strVal = val === null || val === undefined ? "" : String(val).trim();
+    const rawStr = val === null || val === undefined ? "" : String(val);
+    const strVal = rawStr.trim();
     if (!strVal || PLACEHOLDERS_VACIOS.has(strVal.toLowerCase())) {
       return "";
     }
@@ -224,8 +265,8 @@ function buildRowFromHeaders_(sheet, dataObj) {
       return upper === "TRUE" || upper === "VERDADERO" || upper === "1" || upper === "SI" || upper === "SÍ";
     }
 
-    if (CAMPOS_TEXTO.has(key)) {
-      return strVal;
+    if (isCampoTexto_(key)) {
+      return sanitizeFormulaText_(strVal);
     }
 
     if (typeof val === "number") return val;
@@ -234,13 +275,29 @@ function buildRowFromHeaders_(sheet, dataObj) {
       return Number(normalized);
     }
 
-    return strVal;
+    return sanitizeFormulaText_(strVal);
   });
+
+  return { headers: headers, values: values };
 }
 
-function appendCleanRow_(sheet, rowValues) {
+function writeRowWithFormats_(sheet, rowIndex, headers, rowValues) {
+  if (!rowValues.length) return;
+  const range = sheet.getRange(rowIndex, 1, 1, rowValues.length);
+  const formats = range.getNumberFormats()[0];
+  for (var i = 0; i < headers.length; i++) {
+    const key = String(headers[i] || "").trim();
+    if (key && isCampoTexto_(key)) {
+      formats[i] = "@";
+    }
+  }
+  range.setNumberFormats([formats]);
+  range.setValues([rowValues]);
+}
+
+function appendCleanRow_(sheet, headers, rowValues) {
   const nextRow = sheet.getLastRow() + 1;
-  sheet.getRange(nextRow, 1, 1, rowValues.length).setValues([rowValues]);
+  writeRowWithFormats_(sheet, nextRow, headers, rowValues);
 }
 
 function jsonOut_(obj) {

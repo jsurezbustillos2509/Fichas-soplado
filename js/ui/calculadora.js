@@ -1,6 +1,8 @@
 import { $, esc, num, n1, stats, secH } from "./bloques.js";
 import { getCategoriaByLayout } from "../config.js";
 
+const HORAS_TURNO = 7.2;
+
 function flash(...els) {
   els.forEach((el) => {
     if (!el) return;
@@ -17,6 +19,10 @@ export function renderOperador(f) {
   const esPet = getCategoriaByLayout(f.layout)?.id === "pet";
   const tieneEnvBolsa = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0;
   const tieneBolsas = f.bolsas !== null && f.bolsas > 0;
+  const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
+  const bolsasTurnoStd = tieneBolsas
+    ? (esBolsasHora ? Math.floor(f.bolsas * HORAS_TURNO) : f.bolsas)
+    : null;
 
   const bolsasHoraTxt = tieneEnvBolsa && s.bolsasHora !== null
     ? n1(s.bolsasHora)
@@ -47,9 +53,9 @@ export function renderOperador(f) {
         <span class="h">empaque estándar</span>
       </div>
       <div class="stat">
-        <span class="n${tieneBolsas ? "" : " pend-stat"}">${tieneBolsas ? num(f.bolsas) : "Por registrar"}</span>
+        <span class="n${tieneBolsas ? "" : " pend-stat"}">${tieneBolsas ? num(bolsasTurnoStd) : "Por registrar"}</span>
         <span class="l">Bolsas por turno</span>
-        <span class="h">turno de 7,2 h</span>
+        <span class="h">${esBolsasHora && tieneBolsas ? `${num(f.bolsas)}/h × 7,2 h` : "turno de 7,2 h"}</span>
       </div>
       <div class="stat">
         <span class="n${f.pesoG !== null && f.pesoG > 0 ? "" : " pend-stat"}">${f.pesoG !== null && f.pesoG > 0 ? num(f.pesoG) + " g" : "Por registrar"}</span>
@@ -79,7 +85,7 @@ export function renderOperador(f) {
       </div>
       <div class="stat">
         <span class="n${bolsasHoraTxt === "Por registrar" ? " pend-stat" : ""}">${bolsasHoraTxt}</span>
-        <span class="l">${tieneEnvBolsa ? "Bolsas por hora" : "Bolsas estándar"}</span>
+        <span class="l">${tieneEnvBolsa || esBolsasHora ? "Bolsas por hora" : "Bolsas estándar"}</span>
         <span class="h">${bolsasSub}</span>
       </div>
       <div class="stat">
@@ -130,6 +136,10 @@ export function bindOperador(f) {
   if (!box) return;
   const s = stats(f);
   const esPet = getCategoriaByLayout(f.layout)?.id === "pet";
+  const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
+  const bolsasTurno = f.bolsas !== null && f.bolsas > 0
+    ? (esBolsasHora ? f.bolsas * HORAS_TURNO : f.bolsas)
+    : 0;
   const input = $("#op-hrs", box);
   const btns = [...box.querySelectorAll("[data-hrs]")];
 
@@ -141,8 +151,7 @@ export function bindOperador(f) {
     const h = Math.max(0, Number(hrs) || 0);
 
     if (esPet) {
-      const bolsasTurno = f.bolsas !== null && f.bolsas > 0 ? f.bolsas : 0;
-      const totalBolsas = bolsasTurno > 0 ? (bolsasTurno * h) / 7.2 : 0;
+      const totalBolsas = bolsasTurno > 0 ? (bolsasTurno * h) / HORAS_TURNO : 0;
       const totalEnv = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0
         ? Math.round(totalBolsas * f.envasesPorBolsa)
         : 0;
@@ -156,10 +165,12 @@ export function bindOperador(f) {
         : `<small>Por registrar</small>`;
     } else {
       const totalEnv = s.teorico !== null ? Math.round(s.teorico * h) : 0;
-      const totalBolsas = f.envasesPorBolsa > 0 ? totalEnv / f.envasesPorBolsa : 0;
+      const totalBolsas = f.envasesPorBolsa > 0 && s.teorico !== null
+        ? totalEnv / f.envasesPorBolsa
+        : (bolsasTurno > 0 ? (bolsasTurno * h) / HORAS_TURNO : 0);
       const totalKg = f.pesoG > 0 ? (totalEnv * f.pesoG) / 1000 : 0;
 
-      elBolsas.innerHTML = f.envasesPorBolsa > 0 && s.teorico !== null
+      elBolsas.innerHTML = (f.envasesPorBolsa > 0 && s.teorico !== null) || bolsasTurno > 0
         ? `${Math.floor(totalBolsas).toLocaleString("es-ES")} <small>bolsas</small>`
         : `<small>Por registrar</small>`;
       elEnv.innerHTML = s.teorico > 0
@@ -181,7 +192,7 @@ export function bindOperador(f) {
     update(b.dataset.hrs, true);
   }));
   input.addEventListener("input", () => update(input.value, true));
-  update(7.2, false);
+  update(HORAS_TURNO, false);
 }
 
 // ================= VISTA MOLINERO =================
@@ -282,9 +293,9 @@ export function bindMolinero(f) {
   const btns = [...box.querySelectorAll("[data-mult]")];
 
   const s = stats(f);
-  const kgTurno = f.pesoG > 0 && s.teorico > 0 ? (Math.round(s.teorico * 7.2) * f.pesoG) / 1000 : 0;
+  const kgTurno = f.pesoG > 0 && s.teorico > 0 ? (Math.round(s.teorico * HORAS_TURNO) * f.pesoG) / 1000 : 0;
   const baseSinMolido = baseKg + (p.mp2.kg || 0) + baseMaster / 1000;
-  const pesoBaseMin = baseSinMolido + (p.molido.minKg || 0);
+  const pesoBaseMin = baseSinMolido + (p.molido.minKg ?? p.molido.maxKg ?? 0);
   const pesoBaseMax = baseSinMolido + (p.molido.maxKg ?? p.molido.minKg ?? 0);
   let refTurnoTxt = "";
   if (kgTurno > 0 && pesoBaseMin > 0) {
@@ -351,9 +362,12 @@ export function bindMolinero(f) {
     }
 
     const baseTotal = kg + kgMp2 + masterKg;
-    const totMin = baseTotal + (minM || 0);
+    const totMin = baseTotal + (minM ?? maxM ?? 0);
     const totMax = baseTotal + (maxM ?? minM ?? 0);
-    $("#mol-total", box).innerHTML = `Proporción activa: <b>${Math.round(ratio * 100)}%</b> de una preparada base · Peso total aprox. de la mezcla: <b>${minM !== null && maxM !== null ? `${n1(totMin)} a ${n1(totMax)}` : n1(totMin)} kg</b>${refTurnoTxt || "."}`;
+    const totTxt = minM !== null && maxM !== null && Math.abs(totMax - totMin) >= 0.05
+      ? `${n1(totMin)} a ${n1(totMax)}`
+      : n1(totMin);
+    $("#mol-total", box).innerHTML = `Proporción activa: <b>${Math.round(ratio * 100)}%</b> de una preparada base · Peso total aprox. de la mezcla: <b>${totTxt} kg</b>${refTurnoTxt || "."}`;
 
     btns.forEach((b) => b.classList.toggle("active", Math.abs(Number(b.dataset.mult) - ratio) < 0.01));
     if (origen !== "init" && origen !== "slider") {

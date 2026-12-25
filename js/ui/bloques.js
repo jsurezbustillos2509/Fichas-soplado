@@ -59,6 +59,7 @@ export function bindFotoFallback(imgEl) {
     const fb = imgEl.dataset.fallback;
     if (fb && imgEl.dataset.triedFb !== "1") {
       imgEl.dataset.triedFb = "1";
+      imgEl.crossOrigin = "anonymous";
       imgEl.src = fb;
       return;
     }
@@ -123,6 +124,15 @@ const gridLines = (max) =>
     .map((t) => `<i class="gl" style="left:${(t / max) * 100}%"></i>`)
     .join("");
 
+function renderNota(n) {
+  if (!n) return "";
+  if (typeof n === "object") {
+    const flagHtml = n.flag ? `<span class="flag">${esc(n.flag)}</span>` : "";
+    return `<p class="note">${flagHtml}${esc(n.text || "")}</p>`;
+  }
+  return `<p class="note">${esc(n)}</p>`;
+}
+
 // 1) Barras simples interactivas (ej. TIME 1 en QCM-75 / QCM-75-1)
 export function bloqueBarrasSimples(f, items, nota = "") {
   const max = f.ciclo && f.ciclo > 0 ? f.ciclo : 30;
@@ -147,7 +157,7 @@ export function bloqueBarrasSimples(f, items, nota = "") {
       </div>`;
     })
     .join("");
-  return `${axisHtml(max)}<div class="bars">${bars}</div>${nota ? `<p class="note">${nota}</p>` : ""}`;
+  return `${axisHtml(max)}<div class="bars">${bars}</div>${renderNota(nota)}`;
 }
 
 // 2) Barras dobles L/R interactivas (ej. BEKUM)
@@ -164,26 +174,35 @@ export function bloqueBarrasDobles(f, items, notas = []) {
       }
       const lv = l ?? 0;
       const rv = r ?? 0;
-      const wl = Math.min(100, ((lv * f.unidad.factor) / max) * 100);
-      const wr = Math.min(100, ((rv * f.unidad.factor) / max) * 100);
-      const diff = +(Math.abs(lv - rv) * f.unidad.factor).toFixed(1);
-      const df = lv !== rv;
+      const ls = lv * f.unidad.factor;
+      const rs = rv * f.unidad.factor;
+      const wl = Math.min(100, (ls / max) * 100);
+      const wr = Math.min(100, (rs / max) * 100);
+      const rawDiff = Math.abs(ls - rs);
+      const df = rawDiff > 1e-9;
+      const ls1 = +ls.toFixed(1);
+      const rs1 = +rs.toFixed(1);
+      const diff1 = +rawDiff.toFixed(1);
+      const consistent1Dec = diff1 > 0 && Math.abs(Math.abs(ls1 - rs1) - diff1) < 1e-9;
+      const prec = df && !consistent1Dec ? 2 : 1;
+      const fmtSec = (v) => v.toFixed(prec).replace(".", ",");
+      const diffTxt = rawDiff.toFixed(prec).replace(".", ",");
       return `<div class="brow${lv === 0 && rv === 0 ? " zero" : ""}" style="--d:${Math.min(idx * 22, 260)}ms">
-        <div class="lb">${esc(n)}${df ? ` <span class="delta-chip" title="Asimetría L/R">Δ ${String(diff).replace(".", ",")}s</span>` : ""}</div>
-        <div class="track two" role="img" aria-label="${esc(n)}: izq ${secs(lv, f)} s, der ${secs(rv, f)} s">
+        <div class="lb">${esc(n)}${df ? ` <span class="delta-chip" title="Asimetría L/R">Δ ${diffTxt}s</span>` : ""}</div>
+        <div class="track two" role="img" aria-label="${esc(n)}: izq ${fmtSec(ls)} s, der ${fmtSec(rs)} s">
           ${gridLines(max)}
           ${lv > 0 ? `<div class="fill l" style="--w:${wl.toFixed(2)}%;width:max(4px,${wl.toFixed(2)}%)"></div>` : ""}
           ${rv > 0 ? `<div class="fill r" style="--w:${wr.toFixed(2)}%;width:max(4px,${wr.toFixed(2)}%)"></div>` : ""}
         </div>
         <div class="vl2">
-          <span class="l${lv === 0 ? " z" : ""}"><i>L</i>${secs(lv, f)} s</span>
-          <span class="r${rv === 0 ? " z" : ""}${df ? " df" : ""}"><i>R</i>${secs(rv, f)} s</span>
+          <span class="l${lv === 0 ? " z" : ""}"><i>L</i>${fmtSec(ls)} s</span>
+          <span class="r${rv === 0 ? " z" : ""}${df ? " df" : ""}"><i>R</i>${fmtSec(rs)} s</span>
         </div>
       </div>`;
     })
     .join("");
   const leyenda = `<div class="bar-legend"><span><i class="l"></i>IZQ (L)</span><span><i class="r"></i>DER (R)</span><span class="delta-hint">Δ = diferencia entre brazos</span></div>`;
-  return `${axisHtml(max)}<div class="bars">${bars}</div>${leyenda}${notas.map((n) => `<p class="note">${n}</p>`).join("")}`;
+  return `${axisHtml(max)}<div class="bars">${bars}</div>${leyenda}${notas.map(renderNota).join("")}`;
 }
 
 // 3) Tablas L/R a dos columnas (ej. TIME 2 y PQ1)
@@ -223,13 +242,16 @@ export const bloquePQ2 = (bloques) =>
 
 // 5) Gráfico interactivo SVG del Perfil Térmico (Consigna SV vs Actual PV)
 export function bloquePerfilTermico(zonas, { chartId = "thermal-chart", decimales = false, svLabel = "Consigna", pvLabel = "Actual" } = {}) {
-  const validPoints = zonas.filter((z) => z.consigna !== null || z.actual !== null);
+  const isPlotVal = (z, key) =>
+    z.on !== false && z[key] !== null && z[key] !== undefined && Number(z[key]) > 0;
+
+  const validPoints = zonas.filter((z) => isPlotVal(z, "consigna") || isPlotVal(z, "actual"));
   if (validPoints.length < 2) return "";
 
   const vals = [];
   zonas.forEach((z) => {
-    if (z.consigna !== null && z.consigna > 0) vals.push(z.consigna);
-    if (z.actual !== null && z.actual > 0) vals.push(z.actual);
+    if (isPlotVal(z, "consigna")) vals.push(z.consigna);
+    if (isPlotVal(z, "actual")) vals.push(z.actual);
   });
   if (!vals.length) return "";
 
@@ -254,12 +276,11 @@ export function bloquePerfilTermico(zonas, { chartId = "thermal-chart", decimale
     let d = "";
     let started = false;
     zonas.forEach((z, i) => {
-      const val = z[key];
-      if (val === null || val === undefined) {
+      if (!isPlotVal(z, key)) {
         started = false;
         return;
       }
-      d += `${started ? "L" : "M"}${xAt(i).toFixed(1)},${yAt(val).toFixed(1)} `;
+      d += `${started ? "L" : "M"}${xAt(i).toFixed(1)},${yAt(z[key]).toFixed(1)} `;
       started = true;
     });
     return d.trim();
@@ -268,16 +289,28 @@ export function bloquePerfilTermico(zonas, { chartId = "thermal-chart", decimale
   const svPath = buildPath("consigna");
   const pvPath = buildPath("actual");
 
-  // Área bajo la curva de consigna
-  const svPoints = zonas
-    .map((z, i) => (z.consigna !== null ? { x: xAt(i), y: yAt(z.consigna) } : null))
-    .filter(Boolean);
-  const areaPath =
-    svPoints.length >= 2
-      ? `M${svPoints[0].x.toFixed(1)},${(P.t + ih).toFixed(1)} ` +
-        svPoints.map((pt) => `L${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ") +
-        ` L${svPoints[svPoints.length - 1].x.toFixed(1)},${(P.t + ih).toFixed(1)} Z`
-      : "";
+  // Área bajo la curva de consigna (cortando segmentos en zonas OFF o <= 0)
+  const baseY = (P.t + ih).toFixed(1);
+  const areaSegments = [];
+  let curSeg = [];
+  zonas.forEach((z, i) => {
+    if (isPlotVal(z, "consigna")) {
+      curSeg.push({ x: xAt(i), y: yAt(z.consigna) });
+    } else {
+      if (curSeg.length >= 2) areaSegments.push(curSeg);
+      curSeg = [];
+    }
+  });
+  if (curSeg.length >= 2) areaSegments.push(curSeg);
+
+  const areaPath = areaSegments
+    .map(
+      (seg) =>
+        `M${seg[0].x.toFixed(1)},${baseY} ` +
+        seg.map((pt) => `L${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ") +
+        ` L${seg[seg.length - 1].x.toFixed(1)},${baseY} Z`
+    )
+    .join(" ");
 
   const ticks = [yMin, Math.round((yMin + yMax) / 2), yMax];
   const gridSvg = ticks
@@ -291,8 +324,8 @@ export function bloquePerfilTermico(zonas, { chartId = "thermal-chart", decimale
   const dotsSvg = zonas
     .map((z, i) => {
       const x = xAt(i).toFixed(1);
-      const svY = z.consigna !== null ? yAt(z.consigna).toFixed(1) : null;
-      const pvY = z.actual !== null ? yAt(z.actual).toFixed(1) : null;
+      const svY = isPlotVal(z, "consigna") ? yAt(z.consigna).toFixed(1) : null;
+      const pvY = isPlotVal(z, "actual") ? yAt(z.actual).toFixed(1) : null;
       const lbl = z.id || `Z${z.z}`;
       const diff = z.consigna !== null && z.actual !== null ? +(z.actual - z.consigna).toFixed(decimales ? 1 : 0) : null;
       const hitW = (iw / Math.max(1, n)).toFixed(1);
@@ -312,7 +345,7 @@ export function bloquePerfilTermico(zonas, { chartId = "thermal-chart", decimale
     })
     .join("");
 
-  const firstInfo = zonas.find((z) => z.consigna !== null) || zonas[0];
+  const firstInfo = zonas.find((z) => isPlotVal(z, "consigna")) || zonas.find((z) => z.consigna !== null) || zonas[0];
   const initDiff =
     firstInfo.consigna !== null && firstInfo.actual !== null
       ? +(firstInfo.actual - firstInfo.consigna).toFixed(decimales ? 1 : 0)
