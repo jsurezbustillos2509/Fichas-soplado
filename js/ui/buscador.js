@@ -1,6 +1,7 @@
 // Buscador global instantáneo / Paleta de comandos (Ctrl+K / Cmd+K / '/')
 import { isFichaIncompleta } from "../datos.js";
 import { $, esc, num, bindFotoFallback, fotoImgHtml } from "./bloques.js";
+import { openModal, closeModal } from "./modal.js";
 
 let isOpen = false;
 let activeIdx = 0;
@@ -70,14 +71,11 @@ function buildHaystack(f) {
 }
 
 export function closeGlobalSearch() {
-  const host = $("#searchbox");
-  if (!host) return;
-  host.innerHTML = "";
-  isOpen = false;
-  selectedMaq = "";
+  closeModal("global-search", { force: true });
 }
 
 export function openGlobalSearch(getFichas, initialQuery = "") {
+  if (document.querySelector("#sku-ov, #pin-ov")) return;
   const host = $("#searchbox");
   if (!host) return;
   const fichas = typeof getFichas === "function" ? getFichas() || [] : [];
@@ -88,40 +86,63 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
   selectedMaq = "";
   const maquinas = [...new Set(fichas.map((f) => f.maquina).filter(Boolean))].sort();
 
-  host.innerHTML = `
-    <div class="cmd-ov" id="cmd-ov" role="dialog" aria-modal="true" aria-label="Búsqueda global de SKUs">
-      <div class="cmd-box">
-        <div class="cmd-head">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"></circle>
-            <path d="m20 20-3.5-3.5"></path>
-          </svg>
-          <input id="cmd-input" type="search" placeholder="Busca por SKU, descripción, color (blanco/rojo), MP o máquina..." autocomplete="off" value="${esc(initialQuery)}">
-          <button class="cmd-esc" id="cmd-close" type="button" aria-label="Cerrar buscador">ESC</button>
+  const layer = openModal({
+    id: "global-search",
+    container: "#searchbox",
+    backdropSelector: "#cmd-ov",
+    initialFocus: "#cmd-input",
+    onClose: () => {
+      isOpen = false;
+      selectedMaq = "";
+    },
+    html: `
+      <div class="cmd-ov" id="cmd-ov" role="dialog" aria-modal="true" aria-label="Búsqueda global de SKUs">
+        <div class="cmd-box">
+          <div class="cmd-head">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="m20 20-3.5-3.5"></path>
+            </svg>
+            <label class="sr-only" for="cmd-input">Buscar ficha</label>
+            <input id="cmd-input" type="search" role="combobox" aria-expanded="true" aria-controls="cmd-results" aria-autocomplete="list" placeholder="Busca por SKU, descripción, color (blanco/rojo), MP o máquina..." autocomplete="off" value="${esc(initialQuery)}">
+            <button class="cmd-esc" id="cmd-close" type="button" aria-label="Cerrar buscador">ESC</button>
+          </div>
+
+          <div class="cmd-filters">
+            <button class="filter-pill active" type="button" data-cmaq="" aria-pressed="true">Todas (${fichas.length})</button>
+            ${maquinas
+              .map((m) => {
+                const cnt = fichas.filter((x) => x.maquina === m).length;
+                return `<button class="filter-pill" type="button" data-cmaq="${esc(m)}" aria-pressed="false">${esc(m)} (${cnt})</button>`;
+              })
+              .join("")}
+          </div>
+
+          <div class="cmd-results" id="cmd-results" role="listbox" aria-label="Resultados de búsqueda"></div>
+
+          <div class="cmd-foot">
+            <span><kbd>↑↓</kbd> navegar</span>
+            <span><kbd>Enter</kbd> abrir ficha</span>
+            <span><kbd>Esc</kbd> cerrar</span>
+          </div>
         </div>
+      </div>`
+  });
+  if (!layer) {
+    isOpen = false;
+    return;
+  }
 
-        <div class="cmd-filters">
-          <button class="filter-pill active" type="button" data-cmaq="">Todas (${fichas.length})</button>
-          ${maquinas
-            .map((m) => {
-              const cnt = fichas.filter((x) => x.maquina === m).length;
-              return `<button class="filter-pill" type="button" data-cmaq="${esc(m)}">${esc(m)} (${cnt})</button>`;
-            })
-            .join("")}
-        </div>
+  const input = $("#cmd-input", layer);
+  const resEl = $("#cmd-results", layer);
 
-        <div class="cmd-results" id="cmd-results" role="listbox"></div>
-
-        <div class="cmd-foot">
-          <span><kbd>↑↓</kbd> navegar</span>
-          <span><kbd>Enter</kbd> abrir ficha</span>
-          <span><kbd>Esc</kbd> cerrar</span>
-        </div>
-      </div>
-    </div>`;
-
-  const input = $("#cmd-input", host);
-  const resEl = $("#cmd-results", host);
+  const syncActiveDescendant = () => {
+    if (currentResults.length > 0 && activeIdx >= 0 && activeIdx < Math.min(currentResults.length, 24)) {
+      input.setAttribute("aria-activedescendant", `cmd-opt-${activeIdx}`);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+  };
 
   const renderResults = () => {
     const q = norm(input.value.trim());
@@ -132,7 +153,7 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
       return tokens.every((tk) => hay.includes(tk));
     });
 
-    host.querySelectorAll("[data-cmaq]").forEach((btn) => {
+    layer.querySelectorAll("[data-cmaq]").forEach((btn) => {
       const m = btn.dataset.cmaq;
       const cnt = m ? queryMatches.filter((x) => x.maquina === m).length : queryMatches.length;
       btn.textContent = `${m || "Todas"} (${cnt})`;
@@ -146,6 +167,7 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
 
     if (!currentResults.length) {
       resEl.innerHTML = `<div class="cmd-empty">No se encontraron fichas para <b>"${esc(input.value.trim())}"</b>. Prueba con otro código, color o máquina.</div>`;
+      syncActiveDescendant();
       return;
     }
 
@@ -156,9 +178,9 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
         const inc = isFichaIncompleta(f);
         const master = f.preparada?.master?.nombre ? ` · ${f.preparada.master.nombre}` : "";
         const mp = f.preparada?.mp1?.nombre ? `${f.preparada.mp1.nombre}${master}` : f.observaciones || "";
-        return `<a class="cmd-item${i === activeIdx ? " active" : ""}" href="#${esc(f.id)}" data-idx="${i}" role="option" aria-selected="${i === activeIdx}">
+        return `<a class="cmd-item${i === activeIdx ? " active" : ""}" id="cmd-opt-${i}" href="#${esc(f.id)}" data-idx="${i}" role="option" aria-selected="${i === activeIdx}">
           <div class="cmd-thumb${f.foto ? "" : " ph-empty"}">
-            ${f.foto ? fotoImgHtml(f, { eager: true }) : `<span>S/F</span>`}
+            ${f.foto ? fotoImgHtml(f, { thumb: true, eager: false, sizes: "48px" }) : `<span>S/F</span>`}
           </div>
           <div class="cmd-info">
             <div class="cmd-top">
@@ -177,6 +199,7 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
       })
       .join("");
 
+    syncActiveDescendant();
     resEl.querySelectorAll("img").forEach(bindFotoFallback);
   };
 
@@ -188,6 +211,7 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
       n.setAttribute("aria-selected", act ? "true" : "false");
       if (act) n.scrollIntoView({ block: "nearest" });
     });
+    syncActiveDescendant();
   };
 
   input.addEventListener("input", () => {
@@ -219,10 +243,14 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
     }
   });
 
-  host.querySelectorAll("[data-cmaq]").forEach((btn) => {
+  layer.querySelectorAll("[data-cmaq]").forEach((btn) => {
     btn.addEventListener("click", () => {
       selectedMaq = btn.dataset.cmaq;
-      host.querySelectorAll("[data-cmaq]").forEach((b) => b.classList.toggle("active", b === btn));
+      layer.querySelectorAll("[data-cmaq]").forEach((b) => {
+        const act = b === btn;
+        b.classList.toggle("active", act);
+        b.setAttribute("aria-pressed", act ? "true" : "false");
+      });
       activeIdx = 0;
       renderResults();
       input.focus();
@@ -233,25 +261,19 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
     if (e.target.closest(".cmd-item")) closeGlobalSearch();
   });
 
-  $("#cmd-close", host).addEventListener("click", closeGlobalSearch);
-  $("#cmd-ov", host).addEventListener("click", (e) => {
-    if (e.target.id === "cmd-ov") closeGlobalSearch();
-  });
+  $("#cmd-close", layer)?.addEventListener("click", () => closeModal("global-search"));
 
   renderResults();
-  setTimeout(() => input.focus(), 20);
 }
 
 export function bindGlobalSearchHotkeys(getFichas) {
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && isOpen) {
-      closeGlobalSearch();
-      return;
-    }
     const isCmdK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k";
     const tag = (document.activeElement?.tagName || "").toLowerCase();
     const isTyping = tag === "input" || tag === "textarea" || tag === "select";
-    if (isCmdK || (e.key === "/" && !isTyping && !isOpen && !$("#ovbox")?.innerHTML)) {
+    const blockedByForm = Boolean(document.querySelector("#sku-ov, #pin-ov"));
+    if (isCmdK || (e.key === "/" && !isTyping && !isOpen && !$("#ovbox")?.children.length)) {
+      if (blockedByForm && !isOpen) return;
       e.preventDefault();
       if (isOpen) closeGlobalSearch();
       else openGlobalSearch(getFichas);

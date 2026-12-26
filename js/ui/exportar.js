@@ -1,4 +1,6 @@
 import { $, esc, toast } from "./bloques.js";
+import { ensureHtmlToImage } from "../vendor/loader.js";
+import { openModal, closeModal } from "./modal.js";
 
 function sanitizeFilename(raw) {
   return String(raw || "ficha")
@@ -48,13 +50,7 @@ function waitImagesDecoded(root) {
 }
 
 export function closeOverlay() {
-  const b = $("#ovbox");
-  if (!b) return;
-  const im = b.querySelector("img");
-  if (im && im.dataset.u) {
-    try { URL.revokeObjectURL(im.dataset.u); } catch (e) {}
-  }
-  b.innerHTML = "";
+  closeModal("export-png", { force: true });
 }
 
 function showOverlay(blob, name, f) {
@@ -84,46 +80,58 @@ function showOverlay(blob, name, f) {
     : "";
   const downloadBtnCls = canShareFile ? "btn" : "btn solid";
 
-  $("#ovbox").innerHTML = `
-    <div class="ov open" id="ov" role="dialog" aria-modal="true" aria-label="Imagen de la ficha">
-      <div class="ovin">
-        <div class="crono-head">
-          <div>
-            <span class="sk-tag">EXPORTACIÓN PNG · 960 PX</span>
-            <h3>Lista para compartir</h3>
+  const layer = openModal({
+    id: "export-png",
+    container: "#ovbox",
+    backdropSelector: "#ov",
+    initialFocus: "#ovx-top",
+    onClose: () => {
+      try { URL.revokeObjectURL(u); } catch (e) {}
+    },
+    html: `
+      <div class="ov open" id="ov" role="dialog" aria-modal="true" aria-label="Imagen de la ficha">
+        <div class="ovin">
+          <div class="crono-head">
+            <div>
+              <span class="sk-tag">EXPORTACIÓN PNG · 960 PX</span>
+              <h3>Lista para compartir</h3>
+            </div>
+            <button class="btn ghost crono-close" id="ovx-top" type="button" aria-label="Cerrar">✕</button>
           </div>
-          <button class="btn ghost crono-close" id="ovx-top" type="button" aria-label="Cerrar">✕</button>
+          <p class="note" style="margin:0 0 10px">${
+            canShareFile
+              ? "Comparte la ficha directamente por WhatsApp o descárgala en PNG."
+              : "Mantén presionada la imagen o descárgala para compartirla por WhatsApp."
+          }</p>
+          <div class="ov-img-wrap">
+            <img src="${u}" data-u="${u}" alt="Ficha lista para compartir">
+          </div>
+          <div class="ovb">
+            ${shareBtnHtml}
+            <a class="${downloadBtnCls}" href="${u}" download="${esc(name)}">Descargar PNG (${kb} KB)</a>
+            <button class="btn" id="ov-print" type="button">Imprimir A4</button>
+            <button class="btn" id="ovx" type="button">Cerrar</button>
+          </div>
         </div>
-        <p class="note" style="margin:0 0 10px">${
-          canShareFile
-            ? "Comparte la ficha directamente por WhatsApp o descárgala en PNG."
-            : "Mantén presionada la imagen o descárgala para compartirla por WhatsApp."
-        }</p>
-        <div class="ov-img-wrap">
-          <img src="${u}" data-u="${u}" alt="Ficha lista para compartir">
-        </div>
-        <div class="ovb">
-          ${shareBtnHtml}
-          <a class="${downloadBtnCls}" href="${u}" download="${esc(name)}">Descargar PNG (${kb} KB)</a>
-          <button class="btn" id="ov-print" type="button">Imprimir A4</button>
-          <button class="btn" id="ovx" type="button">Cerrar</button>
-        </div>
-      </div>
-    </div>`;
+      </div>`
+  });
+  if (!layer) {
+    try { URL.revokeObjectURL(u); } catch (e) {}
+    return;
+  }
 
-  $("#ovx").addEventListener("click", closeOverlay);
-  $("#ovx-top").addEventListener("click", closeOverlay);
-  $("#ov").addEventListener("click", (e) => { if (e.target.id === "ov") closeOverlay(); });
+  $("#ovx", layer)?.addEventListener("click", () => closeModal("export-png"));
+  $("#ovx-top", layer)?.addEventListener("click", () => closeModal("export-png"));
 
-  const printBtn = $("#ov-print");
+  const printBtn = $("#ov-print", layer);
   if (printBtn) {
     printBtn.addEventListener("click", () => {
-      closeOverlay();
+      closeModal("export-png");
       setTimeout(() => window.print(), 60);
     });
   }
 
-  const shareBtn = $("#ov-share");
+  const shareBtn = $("#ov-share", layer);
   if (shareBtn && shareFile) {
     shareBtn.addEventListener("click", async () => {
       try {
@@ -141,18 +149,10 @@ function showOverlay(blob, name, f) {
   }
 }
 
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  const ov = $("#ov");
-  if (ov && ov.classList.contains("open")) {
-    closeOverlay();
-  }
-});
-
 export async function saveImage(f, roleKey = "todo") {
   const btn = $("#img");
   const node = $("#sheet");
-  if (!btn || !node || !window.htmlToImage || typeof window.htmlToImage.toPng !== "function") {
+  if (!btn || !node) {
     toast("No se pudo iniciar el exportador de imagen");
     return;
   }
@@ -163,6 +163,11 @@ export async function saveImage(f, roleKey = "todo") {
 
   let stage = null;
   try {
+    const htmlToImage = await ensureHtmlToImage();
+    if (!htmlToImage || typeof htmlToImage.toPng !== "function") {
+      throw new Error("exportador no disponible");
+    }
+
     stage = document.createElement("div");
     stage.className = "export-stage";
     stage.setAttribute("data-theme", "light");
@@ -184,7 +189,7 @@ export async function saveImage(f, roleKey = "todo") {
     await waitFontsReady(2000);
     await waitImagesDecoded(clone);
 
-    const dataUrl = await window.htmlToImage.toPng(clone, {
+    const dataUrl = await htmlToImage.toPng(clone, {
       backgroundColor: "#FFFFFF",
       width: 960,
       pixelRatio: Math.min(window.devicePixelRatio || 1.5, 1.5),

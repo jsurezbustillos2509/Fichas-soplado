@@ -1,4 +1,5 @@
 import { $, esc, num, n1, stats, toast } from "./bloques.js";
+import { openModal, closeModal } from "./modal.js";
 
 const HORAS_TURNO = 7.2;
 
@@ -199,57 +200,70 @@ export function bindCronoPanel(f) {
 }
 
 function openCronoModal(f, onSaved) {
-  const ov = $("#ovbox");
-  if (!ov) return;
-
   let estado = "idle"; // idle | running | done
   let startTime = 0;
   let rafId = null;
   let medidoActual = 0;
+  let lastTenth = -1;
 
   const std = f.ciclo > 0 ? f.ciclo : 30;
   const R = 82;
   const C = +(2 * Math.PI * R).toFixed(2);
 
-  ov.innerHTML = `
-    <div class="ov" id="crono-ov" role="dialog" aria-modal="true" aria-label="Medir ciclo real">
-      <div class="ovin crono-modal">
-        <div class="crono-head">
-          <div>
-            <span class="sk-tag">SKU ${esc(f.sku)}</span>
-            <h3>Verificador de ciclo real</h3>
+  const stopLoop = () => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  const ov = openModal({
+    id: "crono",
+    container: "#ovbox",
+    backdropSelector: "#crono-ov",
+    initialFocus: "#crono-main",
+    onClose: () => stopLoop(),
+    html: `
+      <div class="ov" id="crono-ov" role="dialog" aria-modal="true" aria-label="Medir ciclo real">
+        <div class="ovin crono-modal">
+          <div class="crono-head">
+            <div>
+              <span class="sk-tag">SKU ${esc(f.sku)}</span>
+              <h3>Verificador de ciclo real</h3>
+            </div>
+            <button class="btn ghost crono-close" id="crono-x" type="button" aria-label="Cerrar">✕</button>
           </div>
-          <button class="btn ghost crono-close" id="crono-x" type="button" aria-label="Cerrar">✕</button>
-        </div>
 
-        <div class="crono-dial-box" id="crono-dial-box">
-          <svg class="crono-ring" viewBox="0 0 200 200" aria-hidden="true">
-            <circle cx="100" cy="100" r="${R}" class="ring-track"/>
-            <circle cx="100" cy="100" r="${R}" class="ring-fill" id="crono-arc"
-                    stroke-dasharray="${C}" stroke-dashoffset="${C}"/>
-          </svg>
-          <div class="crono-dial-inner">
-            <small>ESTÁNDAR: ${f.ciclo > 0 ? `${num(f.ciclo)} s` : "—"}</small>
-            <span class="dig" id="crono-dig">0,0</span>
-            <span class="u" id="crono-sub">Listo para medir</span>
-            <span class="crono-live-delta" id="crono-live-delta" hidden></span>
+          <div class="crono-dial-box" id="crono-dial-box">
+            <svg class="crono-ring" viewBox="0 0 200 200" aria-hidden="true">
+              <circle cx="100" cy="100" r="${R}" class="ring-track"/>
+              <circle cx="100" cy="100" r="${R}" class="ring-fill" id="crono-arc"
+                      stroke-dasharray="${C}" stroke-dashoffset="${C}"/>
+            </svg>
+            <div class="crono-dial-inner">
+              <small>ESTÁNDAR: ${f.ciclo > 0 ? `${num(f.ciclo)} s` : "—"}</small>
+              <span class="dig" id="crono-dig">0,0</span>
+              <span class="u" id="crono-sub">Listo para medir</span>
+              <span class="crono-live-delta" id="crono-live-delta" hidden></span>
+            </div>
           </div>
+
+          <div id="crono-preview" hidden></div>
+
+          <div class="crono-controls" id="crono-ctrl-run">
+            <button class="btn solid crono-main-btn" id="crono-main" type="button">MEDIR</button>
+          </div>
+
+          <div class="crono-done-acts" id="crono-ctrl-done" hidden>
+            <button class="btn solid crono-save-btn" id="crono-save" type="button">GUARDAR</button>
+            <button class="btn crono-retry-btn" id="crono-retry" type="button">VOLVER A MEDIR</button>
+          </div>
+
+          ${buildGuiaAnimada()}
         </div>
-
-        <div id="crono-preview" hidden></div>
-
-        <div class="crono-controls" id="crono-ctrl-run">
-          <button class="btn solid crono-main-btn" id="crono-main" type="button">MEDIR</button>
-        </div>
-
-        <div class="crono-done-acts" id="crono-ctrl-done" hidden>
-          <button class="btn solid crono-save-btn" id="crono-save" type="button">GUARDAR</button>
-          <button class="btn crono-retry-btn" id="crono-retry" type="button">VOLVER A MEDIR</button>
-        </div>
-
-        ${buildGuiaAnimada()}
-      </div>
-    </div>`;
+      </div>`
+  });
+  if (!ov) return;
 
   const elDial = $("#crono-dial-box", ov);
   const elArc = $("#crono-arc", ov);
@@ -294,18 +308,15 @@ function openCronoModal(f, onSaved) {
     }
   };
 
-  const stopLoop = () => {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  };
-
   const tick = () => {
     if (estado !== "running") return;
     const seg = (performance.now() - startTime) / 1000;
-    elDig.textContent = n1(seg);
-    setRing(seg);
+    const tenth = Math.floor(seg * 10);
+    if (tenth !== lastTenth) {
+      lastTenth = tenth;
+      elDig.textContent = n1(seg);
+      setRing(seg);
+    }
     rafId = requestAnimationFrame(tick);
   };
 
@@ -313,6 +324,7 @@ function openCronoModal(f, onSaved) {
     vib(30);
     estado = "running";
     startTime = performance.now();
+    lastTenth = -1;
     elDial.classList.add("is-running");
     elPreview.hidden = true;
     elCtrlDone.hidden = true;
@@ -374,6 +386,7 @@ function openCronoModal(f, onSaved) {
     stopLoop();
     estado = "idle";
     medidoActual = 0;
+    lastTenth = -1;
     elDial.classList.remove("is-running");
     delete elDial.dataset.state;
     elArc.setAttribute("stroke-dashoffset", String(C));
@@ -388,14 +401,7 @@ function openCronoModal(f, onSaved) {
     elCtrlRun.hidden = false;
   };
 
-  const close = () => {
-    stopLoop();
-    document.removeEventListener("keydown", onKey);
-    window.removeEventListener("hashchange", close);
-    ov.innerHTML = "";
-  };
-
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const close = () => closeModal("crono");
 
   elMain.addEventListener("click", () => {
     if (estado === "idle") start();
@@ -413,7 +419,4 @@ function openCronoModal(f, onSaved) {
   });
 
   $("#crono-x", ov).addEventListener("click", close);
-  $("#crono-ov", ov).addEventListener("click", (e) => { if (e.target.id === "crono-ov") close(); });
-  document.addEventListener("keydown", onKey);
-  window.addEventListener("hashchange", close, { once: true });
 }

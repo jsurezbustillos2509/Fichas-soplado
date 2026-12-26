@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://raw.githubusercontent.com https://*.googleusercontent.com; connect-src 'self' https://docs.google.com https://script.google.com https://script.googleusercontent.com https://*.googleusercontent.com https://raw.githubusercontent.com https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'">
   <meta name="description" content="Sistema operativo de fichas técnicas y parámetros estándar para máquinas de soplado PEAD y PET. Búsqueda rápida, cronómetro de ciclo, calculadora de mezcla y control de turno.">
   <title>Fichas de Proceso · Soplado Industrial</title>
-  <link rel="icon" type="image/png" href="logo.png">
-  <link rel="apple-touch-icon" href="logo.png">
+  <link rel="icon" type="image/png" href="img/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="img/icons/apple-touch-icon-180.png">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0F172A">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,16 +17,17 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="css/styles.css">
 
-  <script defer src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js"></script>
+  <script defer src="js/vendor/papaparse.min.js"></script>
+  <script defer src="js/vendor/qrcode.min.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#app">Ir al contenido principal</a>
+
   <header class="topbar" data-no-export="true">
     <div class="stripe"></div>
     <div class="wrap barin">
       <a class="brand" href="#" aria-label="Ir al inicio de Fichas de Proceso">
-        <img class="brand-logo" src="logo.png" alt="Logo Soplado" width="42" height="42">
+        <img class="brand-logo" src="img/icons/logo-84.png" alt="Logo Soplado" width="42" height="42">
         <div class="brand-txt">
           <b>Fichas de proceso</b>
           <span>Control de planta · HMI</span>
@@ -57,6 +59,9 @@
       </div>
     </div>
   </header>
+
+  <div id="offline-banner" class="status-banner offline-banner" hidden role="status" aria-live="polite"></div>
+  <div id="sync-banner" class="status-banner sync-banner" hidden role="status" aria-live="polite"></div>
 
   <main class="wrap" id="app">
     <div class="sk-status" role="status">

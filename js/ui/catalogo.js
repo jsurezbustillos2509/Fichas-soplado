@@ -86,7 +86,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
         <p class="lead">${esc(cat.subtitulo)}</p>
       </div>
       <div class="page-meta">
-        <span class="count" id="count"></span>
+        <span class="count" id="count" aria-live="polite"></span>
       </div>
     </div>
 
@@ -97,6 +97,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>
             </svg>
+            <label class="sr-only" for="f-q">Filtrar catálogo</label>
             <input id="f-q" type="search" placeholder="Filtrar por SKU, descripción, color o materia prima..." value="${esc(filt.q)}" autocomplete="off">
           </div>
 
@@ -124,21 +125,22 @@ export function renderCatalog(fichas, catId = "sopladora") {
         <div class="pill-rows">
           <div class="pill-group" role="group" aria-label="Filtrar por máquina">
             <span class="pill-grp-lbl">Máquina</span>
-            <button class="filter-pill${!filt.maq ? " active" : ""}" type="button" data-maq="">Todas (${catFichas.length})</button>
+            <button class="filter-pill${!filt.maq ? " active" : ""}" type="button" data-maq="" aria-pressed="${!filt.maq}">Todas (${catFichas.length})</button>
             ${maqs
               .map((m) => {
                 const cnt = catFichas.filter((f) => f.maquina === m).length;
-                return `<button class="filter-pill${filt.maq === m ? " active" : ""}" type="button" data-maq="${esc(m)}">${esc(m)} (${cnt})</button>`;
+                const act = filt.maq === m;
+                return `<button class="filter-pill${act ? " active" : ""}" type="button" data-maq="${esc(m)}" aria-pressed="${act}">${esc(m)} (${cnt})</button>`;
               })
               .join("")}
           </div>
 
           <div class="pill-group" role="group" aria-label="Filtrar por estado">
             <span class="pill-grp-lbl">Estado</span>
-            <button class="filter-pill${filt.estado === "todas" ? " active" : ""}" type="button" data-est="todas">Todas</button>
-            <button class="filter-pill ok${filt.estado === "completas" ? " active" : ""}" type="button" data-est="completas">Completas (${totalComp})</button>
-            <button class="filter-pill warn${filt.estado === "incompletas" ? " active" : ""}" type="button" data-est="incompletas">Incompletas (${totalInc})</button>
-            <button class="filter-pill${filt.estado === "sinfoto" ? " active" : ""}" type="button" data-est="sinfoto">Sin foto (${totalSinFoto})</button>
+            <button class="filter-pill${filt.estado === "todas" ? " active" : ""}" type="button" data-est="todas" aria-pressed="${filt.estado === "todas"}">Todas</button>
+            <button class="filter-pill ok${filt.estado === "completas" ? " active" : ""}" type="button" data-est="completas" aria-pressed="${filt.estado === "completas"}">Completas (${totalComp})</button>
+            <button class="filter-pill warn${filt.estado === "incompletas" ? " active" : ""}" type="button" data-est="incompletas" aria-pressed="${filt.estado === "incompletas"}">Incompletas (${totalInc})</button>
+            <button class="filter-pill${filt.estado === "sinfoto" ? " active" : ""}" type="button" data-est="sinfoto" aria-pressed="${filt.estado === "sinfoto"}">Sin foto (${totalSinFoto})</button>
             <button class="btn-link" id="f-clear" type="button">Limpiar</button>
           </div>
         </div>
@@ -207,25 +209,25 @@ export function renderCatalog(fichas, catId = "sopladora") {
                   const master = f.preparada?.master?.nombre || "";
                   const mp = f.preparada?.mp1?.nombre || "";
                   return `<tr style="--d:${Math.min(idx * 18, 220)}ms">
-                    <td>
+                    <td class="thumb-cell" data-label="Envase">
                       <a href="#${esc(f.id)}" class="tbl-thumb${f.foto ? "" : " ph-empty"}">
-                        ${f.foto ? fotoImgHtml(f, { eager: idx < 8 }) : `<span>S/F</span>`}
+                        ${f.foto ? fotoImgHtml(f, { thumb: true, eager: idx < 8, sizes: "56px" }) : `<span>S/F</span>`}
                       </a>
                     </td>
-                    <td class="mono-cell"><a class="sku-link" href="#${esc(f.id)}">${esc(f.sku)}</a></td>
-                    <td class="desc-cell">${f.desc ? esc(f.desc) : '<span class="pend-inline">Por registrar</span>'}</td>
-                    <td><span class="chip">${esc(f.maquina)}</span></td>
-                    <td class="mono-cell">${f.moldes && f.cavidades ? `${f.moldes}×${f.cavidades}` : "—"}</td>
-                    <td class="num-col mono-cell">${f.ciclo !== null ? `${num(f.ciclo)} s` : "—"}</td>
-                    <td class="num-col mono-cell">${f.pesoG !== null ? `${num(f.pesoG)} g` : "—"}</td>
-                    <td class="num-col mono-cell">${f.bolsas !== null ? `${Math.floor(f.bolsas)} b.` : "—"}</td>
-                    <td class="mp-cell">${master ? `<b>${esc(master)}</b>` : ""}${mp ? `<span>${esc(mp)}</span>` : !master ? "—" : ""}</td>
-                    <td>
+                    <td class="mono-cell" data-label="SKU"><a class="sku-link" href="#${esc(f.id)}">${esc(f.sku)}</a></td>
+                    <td class="desc-cell" data-label="Descripción">${f.desc ? esc(f.desc) : '<span class="pend-inline">Por registrar</span>'}</td>
+                    <td data-label="Máquina"><span class="chip">${esc(f.maquina)}</span></td>
+                    <td class="mono-cell" data-label="Molde × Cav.">${f.moldes && f.cavidades ? `${f.moldes}×${f.cavidades}` : "—"}</td>
+                    <td class="num-col mono-cell" data-label="Ciclo">${f.ciclo !== null ? `${num(f.ciclo)} s` : "—"}</td>
+                    <td class="num-col mono-cell" data-label="Peso">${f.pesoG !== null ? `${num(f.pesoG)} g` : "—"}</td>
+                    <td class="num-col mono-cell" data-label="Meta">${f.bolsas !== null ? `${Math.floor(f.bolsas)} b.` : "—"}</td>
+                    <td class="mp-cell" data-label="Color / MP">${master ? `<b>${esc(master)}</b>` : ""}${mp ? `<span>${esc(mp)}</span>` : !master ? "—" : ""}</td>
+                    <td class="status-cell" data-label="Estado">
                       ${missing.length === 0
                         ? `<span class="pill ok">Completa</span>`
                         : `<span class="pill warn" title="Falta: ${esc(missing.join(", "))}">Faltan ${missing.length}</span>`}
                     </td>
-                    <td class="act-col">
+                    <td class="act-col" data-label="Acciones">
                       <div class="tbl-actions">
                         <a class="btn-mini" href="#${esc(f.id)}">Ver</a>
                         <button class="btn-mini ghost" type="button" data-clone-id="${esc(f.id)}" title="Clonar este SKU">Clonar</button>
@@ -244,7 +246,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
           const missing = getMissingFields(f);
           const master = f.preparada?.master?.nombre;
           const fotoHtml = f.foto
-            ? `<div class="ph">${fotoImgHtml(f, { eager: idx < 4, highPriority: idx < 2 })}</div>`
+            ? `<div class="ph">${fotoImgHtml(f, { thumb: true, eager: idx < 4, highPriority: idx < 2, sizes: "(max-width:640px) 160px, 260px" })}</div>`
             : `<div class="ph ph-empty"><span>Sin foto</span></div>`;
           return `<article class="card" style="--d:${Math.min(idx * 28, 280)}ms">
             <a class="card-hit" href="#${esc(f.id)}">
@@ -343,7 +345,11 @@ export function renderCatalog(fichas, catId = "sopladora") {
   document.querySelectorAll("[data-maq]").forEach((btn) => {
     btn.addEventListener("click", () => {
       filt.maq = btn.dataset.maq;
-      document.querySelectorAll("[data-maq]").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll("[data-maq]").forEach((b) => {
+        const act = b === btn;
+        b.classList.toggle("active", act);
+        b.setAttribute("aria-pressed", act ? "true" : "false");
+      });
       draw();
     });
   });
@@ -351,7 +357,11 @@ export function renderCatalog(fichas, catId = "sopladora") {
   document.querySelectorAll("[data-est]").forEach((btn) => {
     btn.addEventListener("click", () => {
       filt.estado = btn.dataset.est;
-      document.querySelectorAll("[data-est]").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll("[data-est]").forEach((b) => {
+        const act = b === btn;
+        b.classList.toggle("active", act);
+        b.setAttribute("aria-pressed", act ? "true" : "false");
+      });
       draw();
     });
   });

@@ -51,11 +51,18 @@ export function toast(msg) {
   }, 2900);
 }
 
-// Reintenta una vez con fallback remoto antes de mostrar "Sin foto"
+// Reintenta con local (si usó miniatura) y luego fallback remoto antes de mostrar "Sin foto"
 export function bindFotoFallback(imgEl) {
   if (!imgEl || imgEl.dataset.fbBound === "1") return;
   imgEl.dataset.fbBound = "1";
   imgEl.addEventListener("error", () => {
+    const localFb = imgEl.dataset.fallbackLocal;
+    if (localFb && imgEl.dataset.triedLocal !== "1") {
+      imgEl.dataset.triedLocal = "1";
+      imgEl.removeAttribute("srcset");
+      imgEl.src = localFb;
+      return;
+    }
     const fb = imgEl.dataset.fallback;
     if (fb && imgEl.dataset.triedFb !== "1") {
       imgEl.dataset.triedFb = "1";
@@ -71,15 +78,28 @@ export function bindFotoFallback(imgEl) {
   });
 }
 
-// Render de imagen con atributo crossorigin seguro para exportación PNG
-export function fotoImgHtml(f, { eager = false, highPriority = false, cls = "" } = {}) {
+const LOCAL_ENVASE_RE = /^(?:\.\/)?img\/envases\/([^/]+)\.(?:jpg|jpeg|png|webp)$/i;
+
+// Render de imagen con soporte de miniaturas WebP, fallback local/remoto y dimensiones anti-CLS
+export function fotoImgHtml(f, { eager = false, highPriority = false, cls = "", thumb = false, sizes = "" } = {}) {
   if (!f.foto) return "";
   const isExternal = /^https?:\/\//i.test(f.foto);
   const corsAttr = isExternal ? ' crossorigin="anonymous"' : "";
   const fbAttr = f.fotoFallback ? ` data-fallback="${esc(f.fotoFallback)}"` : "";
   const loadAttr = eager ? ' loading="eager"' : ' loading="lazy"';
   const prioAttr = highPriority ? ' fetchpriority="high"' : "";
-  return `<img${cls ? ` class="${esc(cls)}"` : ""} src="${esc(f.foto)}" alt="Envase ${esc(f.desc || f.sku)}"${corsAttr}${fbAttr}${loadAttr}${prioAttr} decoding="async">`;
+  const clsAttr = cls ? ` class="${esc(cls)}"` : "";
+
+  const thumbMatch = thumb ? String(f.foto).match(LOCAL_ENVASE_RE) : null;
+  if (thumbMatch) {
+    const stem = thumbMatch[1];
+    const t160 = `img/envases/thumbs/${stem}-160.webp`;
+    const t320 = `img/envases/thumbs/${stem}-320.webp`;
+    const sizesVal = sizes || "(max-width: 640px) 160px, 240px";
+    return `<img${clsAttr} src="${esc(t320)}" srcset="${esc(t160)} 160w, ${esc(t320)} 320w" sizes="${esc(sizesVal)}" width="160" height="286" alt="Envase ${esc(f.desc || f.sku)}" data-fallback-local="${esc(f.foto)}" data-fallback="${esc(f.fotoFallback || "")}"${loadAttr}${prioAttr} decoding="async">`;
+  }
+
+  return `<img${clsAttr} src="${esc(f.foto)}" width="768" height="1376" alt="Envase ${esc(f.desc || f.sku)}"${corsAttr}${fbAttr}${loadAttr}${prioAttr} decoding="async">`;
 }
 
 // Conteo animado suave para KPIs numéricos

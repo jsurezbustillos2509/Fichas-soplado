@@ -228,4 +228,23 @@ export function renderCategorias(fichas) {
   $("#hero-search-btn")?.addEventListener("click", () => openGlobalSearch(() => fichas));
   $("#app").querySelectorAll("img").forEach(bindFotoFallback);
   animateCounters($("#app"));
+
+  // Pausa animaciones SVG de tarjetas fuera del viewport en celulares de gama baja
+  if (catCardObserver) {
+    catCardObserver.disconnect();
+    catCardObserver = null;
+  }
+  if ("IntersectionObserver" in window) {
+    catCardObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          entry.target.classList.toggle("is-paused", !entry.isIntersecting);
+        });
+      },
+      { rootMargin: "40px 0px" }
+    );
+    $("#app").querySelectorAll(".cat-card").forEach((card) => catCardObserver.observe(card));
+  }
 }
+
+let catCardObserver = null;
