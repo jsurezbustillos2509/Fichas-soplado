@@ -14,6 +14,7 @@ import {
   resolveFotoUrl
 } from "../datos.js";
 import { $, esc, toast } from "./bloques.js";
+import { openModal, closeModal } from "./modal.js";
 
 const SESSION_KEY = "fp-admin-unlock";
 const SESSION_MS = 30 * 60 * 1000;
@@ -106,42 +107,47 @@ export function openCloneSkuFlow(sourceFicha, sourceHmiRow, fichas, onSaved) {
 // ================= MODAL DE PIN (4 DÍGITOS) =================
 
 function openPinModal(onSuccess) {
-  const ov = $("#ovbox");
-  ov.innerHTML = `
-    <div class="ov" id="pin-ov" role="dialog" aria-modal="true" aria-label="Acceso restringido">
-      <div class="ovin pin-modal">
-        <div class="crono-head">
-          <div>
-            <span class="sk-tag">ACCESO SUPERVISOR</span>
-            <h3>Ingresa tu PIN de 4 dígitos</h3>
+  const ov = openModal({
+    id: "pin-modal",
+    container: "#ovbox",
+    backdropSelector: "#pin-ov",
+    initialFocus: "#pin-input",
+    html: `
+      <div class="ov" id="pin-ov" role="dialog" aria-modal="true" aria-label="Acceso restringido">
+        <div class="ovin pin-modal">
+          <div class="crono-head">
+            <div>
+              <span class="sk-tag">ACCESO SUPERVISOR</span>
+              <h3>Ingresa tu PIN de 4 dígitos</h3>
+            </div>
+            <button class="btn ghost crono-close" id="pin-close" type="button" aria-label="Cerrar">✕</button>
           </div>
-          <button class="btn ghost crono-close" id="pin-close" type="button" aria-label="Cerrar">✕</button>
+          <p class="note" style="margin:0">Solo personal autorizado puede crear, clonar o editar SKUs. La sesión quedará activa por 30 minutos.</p>
+          <form id="pin-form" class="pin-form">
+            <label class="sr-only" for="pin-input">PIN de supervisor de 4 dígitos</label>
+            <input class="pin-input" id="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="off" required>
+            <p class="pin-err" id="pin-err" role="alert" hidden>PIN incorrecto. Intenta nuevamente.</p>
+            <div class="ovb">
+              <button class="btn solid" style="flex:1" type="submit">Desbloquear</button>
+              <button class="btn" id="pin-cancel" type="button">Cancelar</button>
+            </div>
+          </form>
         </div>
-        <p class="note" style="margin:0">Solo personal autorizado puede crear, clonar o editar SKUs. La sesión quedará activa por 30 minutos.</p>
-        <form id="pin-form" class="pin-form">
-          <input class="pin-input" id="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="off" required>
-          <p class="pin-err" id="pin-err" hidden>PIN incorrecto. Intenta nuevamente.</p>
-          <div class="ovb">
-            <button class="btn solid" style="flex:1" type="submit">Desbloquear</button>
-            <button class="btn" id="pin-cancel" type="button">Cancelar</button>
-          </div>
-        </form>
-      </div>
-    </div>`;
+      </div>`
+  });
+  if (!ov) return;
 
-  const close = () => { ov.innerHTML = ""; };
-  $("#pin-close").addEventListener("click", close);
-  $("#pin-cancel").addEventListener("click", close);
-  $("#pin-ov").addEventListener("click", (e) => { if (e.target.id === "pin-ov") close(); });
+  const close = () => closeModal("pin-modal");
+  $("#pin-close", ov).addEventListener("click", close);
+  $("#pin-cancel", ov).addEventListener("click", close);
 
-  const input = $("#pin-input");
-  const errEl = $("#pin-err");
-  setTimeout(() => input.focus(), 50);
+  const input = $("#pin-input", ov);
+  const errEl = $("#pin-err", ov);
 
-  $("#pin-form").addEventListener("submit", (e) => {
+  $("#pin-form", ov).addEventListener("submit", (e) => {
     e.preventDefault();
     if (input.value.trim() === String(PIN_ADMIN)) {
-      close();
+      closeModal("pin-modal", { force: true });
       onSuccess();
     } else {
       errEl.hidden = false;
@@ -159,8 +165,8 @@ function openFormModal(opts) {
   const ficha = opts.ficha || null;
   const hmiRow = opts.hmiRow || {};
   const fichas = opts.fichas || [];
-  const ov = $("#ovbox");
   const hoy = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/La_Paz" }).format(new Date());
+  let dirty = false;
 
   const modalTag = isEdit ? "EDITAR / COMPLETAR FICHA" : isClone ? "CLONAR FICHA EXISTENTE" : "NUEVA FICHA DE PROCESO";
   const modalTitle = isEdit
@@ -169,7 +175,13 @@ function openFormModal(opts) {
       ? `Clonar desde ${esc(ficha.sku)}`
       : "Agregar SKU a la base de datos";
 
-  ov.innerHTML = `
+  const ov = openModal({
+    id: "sku-form-modal",
+    container: "#ovbox",
+    backdropSelector: "#sku-ov",
+    initialFocus: isClone ? "#f-sku" : "#sku-close",
+    isDirty: () => dirty,
+    html: `
     <div class="ov" id="sku-ov" role="dialog" aria-modal="true" aria-label="${modalTitle}">
       <div class="ovin sku-modal">
         <div class="crono-head">
@@ -214,7 +226,7 @@ function openFormModal(opts) {
                 <label for="f-sku">Código SKU * ${isEdit ? "(Clave fija)" : "(Obligatorio)"}</label>
                 <input id="f-sku" name="sku" data-scope="receta" type="text" placeholder="Ej: 500128.320" autocomplete="off" ${isEdit ? "disabled" : "required"}>
               </div>
-              <div class="dup-alert" id="sku-dup-alert" hidden></div>
+              <div class="dup-alert" id="sku-dup-alert" role="alert" hidden></div>
 
               <div class="field span-2">
                 <label for="f-desc">Descripción del envase</label>
@@ -362,27 +374,28 @@ function openFormModal(opts) {
 
         <div id="sku-confirm-box" hidden></div>
       </div>
-    </div>`;
+    </div>`
+  });
+  if (!ov) return;
 
-  const form = $("#sku-form");
-  const confirmBox = $("#sku-confirm-box");
-  const layoutSel = $("#f-layout");
-  const skuInput = $("#f-sku");
-  const hmiInput = $("#f-hmi");
-  const fotoInput = $("#f-foto");
-  const suggestBtn = $("#btn-suggest-foto");
-  const fotoStatus = $("#foto-status");
-  const fotoPrevBox = $("#foto-prev-box");
-  const dupAlert = $("#sku-dup-alert");
-  const progTxt = $("#sku-prog-txt");
-  const progFill = $("#sku-prog-fill");
-  const idPrev = $("#sku-id-prev");
-  const hmiContainer = $("#hmi-dynamic-sections");
+  const form = $("#sku-form", ov);
+  const confirmBox = $("#sku-confirm-box", ov);
+  const layoutSel = $("#f-layout", ov);
+  const skuInput = $("#f-sku", ov);
+  const hmiInput = $("#f-hmi", ov);
+  const fotoInput = $("#f-foto", ov);
+  const suggestBtn = $("#btn-suggest-foto", ov);
+  const fotoStatus = $("#foto-status", ov);
+  const fotoPrevBox = $("#foto-prev-box", ov);
+  const dupAlert = $("#sku-dup-alert", ov);
+  const progTxt = $("#sku-prog-txt", ov);
+  const progFill = $("#sku-prog-fill", ov);
+  const idPrev = $("#sku-id-prev", ov);
+  const hmiContainer = $("#hmi-dynamic-sections", ov);
 
-  const close = () => { ov.innerHTML = ""; };
-  $("#sku-close").addEventListener("click", close);
-  $("#sku-cancel").addEventListener("click", close);
-  $("#sku-ov").addEventListener("click", (e) => { if (e.target.id === "sku-ov") close(); });
+  const close = (opts) => closeModal("sku-form-modal", opts);
+  $("#sku-close", ov).addEventListener("click", () => close());
+  $("#sku-cancel", ov).addEventListener("click", () => close());
 
   const updatePhotoPreview = () => {
     const skuVal = skuInput.value.trim();
@@ -626,8 +639,14 @@ function openFormModal(opts) {
     previewDebounce = setTimeout(updatePhotoPreview, 250);
   });
 
-  form.addEventListener("input", updateProgress);
-  form.addEventListener("change", updateProgress);
+  form.addEventListener("input", () => {
+    dirty = true;
+    updateProgress();
+  });
+  form.addEventListener("change", () => {
+    dirty = true;
+    updateProgress();
+  });
   updateProgress();
   updatePhotoPreview();
 
@@ -726,7 +745,7 @@ function openFormModal(opts) {
           <div><small>Campos llenos</small><b>${filledCount} de ${allInputs.length} (${emptyCount} vacíos)</b></div>
         </div>
         <p class="note">Se ${isEdit ? "actualizará" : "creará una fila nueva"} simultáneamente en <b>Recetas</b> y en <b>${esc(payload.receta.maquina)}</b>.</p>
-        <div id="send-status" style="margin-top:12px"></div>
+        <div id="send-status" role="alert" aria-live="assertive" style="margin-top:12px"></div>
         <div class="ovb" style="margin-top:14px" id="confirm-btns">
           <button class="btn solid" style="flex:1;min-height:50px" id="btn-send-now" type="button">${isEdit ? "Actualizar en Sheets" : "Guardar en Sheets"}</button>
           <button class="btn" id="btn-back-edit" type="button">Volver a editar</button>
@@ -758,7 +777,8 @@ function openFormModal(opts) {
           ? updateRecetaLocal(payload.receta, payload.hmi)
           : addRecetaLocal(payload.receta, payload.hmi);
 
-        close();
+        dirty = false;
+        close({ force: true });
         toast(isEdit ? "Ficha actualizada" : isClone ? "SKU clonado y guardado" : "SKU guardado en Sheets");
         if (typeof opts.onSaved === "function") opts.onSaved(fichaResult, payload.hmi);
       } catch (err) {
@@ -779,6 +799,4 @@ function openFormModal(opts) {
     });
     $("#btn-send-now").addEventListener("click", sendToSheets);
   });
-
-  if (isClone) setTimeout(() => skuInput.focus(), 60);
 }

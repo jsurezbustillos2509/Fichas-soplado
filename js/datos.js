@@ -1,7 +1,15 @@
 import { URL_RECETAS, HMI_URLS, GITHUB_RAW_BASE, IMG_ENVASES_DIR } from "./config.js";
+import { idbGet, idbSet } from "./storage-idb.js";
 
 const CACHE_RECETAS_KEY = "fp-cache-recetas-v2";
 const CACHE_HMI_PREFIX = "fp-cache-hmi-v2-";
+const FLAG_RECETAS_KEY = "fp-flag-recetas-v2";
+const FLAG_HMI_PREFIX = "fp-flag-hmi-v2-";
+const PENDING_MUTATIONS_KEY = "fp-pending-mutations-v2";
+const PENDING_SYNC_TTL_MS = 6 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 9000;
+const HMI_STALE_MS = 10 * 60 * 1000;
+
 const RECENT_KEY = "fp-recent-v2";
 const MAX_RECENT = 6;
 
@@ -104,22 +112,46 @@ export function resolveFotoUrl(raw) {
 }
 
 // ---------------- Descarga CSV & Caché resiliente ----------------
-function fetchCsv(url) {
+async function fetchCsv(url) {
   if (typeof window === "undefined" || !window.Papa || typeof window.Papa.parse !== "function") {
-    return Promise.reject(
-      new Error("La librería CSV (PapaParse) no se cargó correctamente. Recarga la página o verifica tu conexión.")
-    );
+    throw new Error("La librería CSV (PapaParse) no se cargó correctamente. Recarga la página o verifica tu conexión.");
   }
-  const cacheBusted = url + (url.includes("?") ? "&" : "?") + "_t=" + Date.now();
-  return new Promise((resolve, reject) => {
-    window.Papa.parse(cacheBusted, {
-      download: true,
-      header: true,
-      skipEmptyLines: true,
-      complete: (res) => resolve(res.data || []),
-      error: (err) => reject(err)
-    });
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : null;
+
+  let res;
+  try {
+    res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      throw new Error("Tiempo de espera agotado al descargar datos (9 s).");
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  if (!res || !res.ok) {
+    const status = res ? `${res.status} ${res.statusText || ""}`.trim() : "sin respuesta";
+    throw new Error(`Error al descargar CSV (${status}).`);
+  }
+
+  const csvText = await res.text();
+  const parsed = window.Papa.parse(csvText, {
+    header: true,
+    skipEmptyLines: true
   });
+
+  const errors = Array.isArray(parsed && parsed.errors) ? parsed.errors : [];
+  const data = Array.isArray(parsed && parsed.data) ? parsed.data : [];
+
+  if (errors.length > 0 && data.length === 0) {
+    const first = errors[0];
+    throw new Error(`Error al procesar CSV: ${first.message || first.code || "formato inválido"}`);
+  }
+
+  return data;
 }
 
 function readStorageJson(key) {
@@ -137,12 +169,163 @@ function writeStorageJson(key, value) {
   } catch (e) {}
 }
 
+function readFlag(key) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch (e) {
+    return false;
+  }
+}
+
+function writeFlag(key) {
+  try {
+    localStorage.setItem(key, "1");
+  } catch (e) {}
+}
+
+async function readTableCache(key, flagKey) {
+  try {
+    const idbVal = await idbGet(key);
+    if (idbVal && Array.isArray(idbVal.rows)) {
+      if (flagKey && idbVal.rows.length > 0) writeFlag(flagKey);
+      return idbVal;
+    }
+  } catch (e) {}
+
+  // Fallback de lectura desde localStorage legacy + migración silenciosa a IDB
+  const legacy = readStorageJson(key);
+  if (legacy && Array.isArray(legacy.rows)) {
+    if (flagKey && legacy.rows.length > 0) writeFlag(flagKey);
+    idbSet(key, legacy).catch(() => {});
+    return legacy;
+  }
+
+  return null;
+}
+
+async function writeTableCache(key, flagKey, payload) {
+  if (flagKey && Array.isArray(payload.rows) && payload.rows.length > 0) {
+    writeFlag(flagKey);
+  }
+  await idbSet(key, payload);
+}
+
 let recetasCache = null;
 let recetasRawSig = "";
 const hmiCache = new Map();
+const hmiUpdatedAt = new Map();
 const localHmiRows = new Map();
+const localHmiMeta = new Map(); // id -> { layout, pendingSyncUntil }
+const localRecetaRows = new Map(); // id -> { row, pendingSyncUntil }
+let pendingHydratedPromise = null;
 let syncMeta = { source: "idle", updatedAt: null, syncing: false };
 const syncListeners = new Set();
+
+function pruneExpiredPending(now = Date.now()) {
+  let changed = false;
+  for (const [id, entry] of localRecetaRows.entries()) {
+    if (!entry || entry.pendingSyncUntil <= now) {
+      localRecetaRows.delete(id);
+      changed = true;
+    }
+  }
+  for (const [id, meta] of localHmiMeta.entries()) {
+    if (!meta || meta.pendingSyncUntil <= now) {
+      localHmiMeta.delete(id);
+      localHmiRows.delete(id);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function hydratePendingMutations() {
+  if (pendingHydratedPromise) return pendingHydratedPromise;
+  pendingHydratedPromise = (async () => {
+    try {
+      const stored = await idbGet(PENDING_MUTATIONS_KEY);
+      const now = Date.now();
+      if (!stored || typeof stored !== "object") return;
+
+      if (stored.recetas && typeof stored.recetas === "object") {
+        for (const [id, entry] of Object.entries(stored.recetas)) {
+          if (entry && entry.row && entry.pendingSyncUntil > now && !localRecetaRows.has(id)) {
+            localRecetaRows.set(id, entry);
+          }
+        }
+      }
+      if (stored.hmi && typeof stored.hmi === "object") {
+        for (const [id, entry] of Object.entries(stored.hmi)) {
+          if (entry && entry.row && entry.pendingSyncUntil > now && !localHmiRows.has(id)) {
+            localHmiRows.set(id, entry.row);
+            localHmiMeta.set(id, {
+              layout: String(entry.layout || "").trim().toLowerCase(),
+              pendingSyncUntil: entry.pendingSyncUntil
+            });
+          }
+        }
+      }
+    } catch (e) {}
+  })();
+  return pendingHydratedPromise;
+}
+
+function persistPendingMutations() {
+  pruneExpiredPending();
+  const recetasObj = {};
+  for (const [id, entry] of localRecetaRows.entries()) {
+    recetasObj[id] = entry;
+  }
+  const hmiObj = {};
+  for (const [id, row] of localHmiRows.entries()) {
+    const meta = localHmiMeta.get(id);
+    if (meta && meta.pendingSyncUntil > Date.now()) {
+      hmiObj[id] = {
+        row,
+        layout: meta.layout || "",
+        pendingSyncUntil: meta.pendingSyncUntil
+      };
+    }
+  }
+  return idbSet(PENDING_MUTATIONS_KEY, { recetas: recetasObj, hmi: hmiObj }).catch(() => {});
+}
+
+function mergePendingRecetas(rows, now = Date.now()) {
+  if (localRecetaRows.size === 0) return rows;
+  const result = rows.slice();
+  const indexById = new Map(result.map((r, i) => [String(r.id).trim(), i]));
+  for (const [id, entry] of localRecetaRows.entries()) {
+    if (!entry || !entry.row || entry.pendingSyncUntil <= now) continue;
+    const idx = indexById.get(id);
+    if (idx !== undefined) {
+      result[idx] = entry.row;
+    } else {
+      indexById.set(id, result.length);
+      result.push(entry.row);
+    }
+  }
+  return result;
+}
+
+function mergePendingHmi(layoutKey, rows, now = Date.now()) {
+  if (localHmiRows.size === 0) return rows;
+  const result = rows.slice();
+  const indexById = new Map(result.map((r, i) => [String(r.id).trim(), i]));
+  for (const [id, row] of localHmiRows.entries()) {
+    const meta = localHmiMeta.get(id);
+    if (!meta || meta.pendingSyncUntil <= now) continue;
+    const matchesLayout = !meta.layout || meta.layout === layoutKey || indexById.has(id);
+    if (!matchesLayout) continue;
+    const idx = indexById.get(id);
+    if (idx !== undefined) {
+      result[idx] = row;
+    } else if (meta.layout === layoutKey) {
+      indexById.set(id, result.length);
+      result.push(row);
+    }
+  }
+  return result;
+}
 
 export function getSyncMeta() {
   return { ...syncMeta };
@@ -275,6 +458,7 @@ export function isFichaIncompleta(f, hmiRow) {
 
 export function hasRecetasCache() {
   if (recetasCache && recetasCache.length > 0) return true;
+  if (readFlag(FLAG_RECETAS_KEY)) return true;
   const stored = readStorageJson(CACHE_RECETAS_KEY);
   return Boolean(stored && Array.isArray(stored.rows) && stored.rows.length > 0);
 }
@@ -284,6 +468,7 @@ export function hasHmiCache(layout, id) {
   const key = String(layout || "").trim().toLowerCase();
   if (!key) return false;
   if (hmiCache.has(key)) return true;
+  if (readFlag(FLAG_HMI_PREFIX + key)) return true;
   const stored = readStorageJson(CACHE_HMI_PREFIX + key);
   return Boolean(stored && Array.isArray(stored.rows));
 }
@@ -291,26 +476,43 @@ export function hasHmiCache(layout, id) {
 // ---------------- Mutaciones locales inmediatas ----------------
 export function addRecetaLocal(rawReceta, rawHmi) {
   const mapped = mapRecetaRow(rawReceta);
+  const until = Date.now() + PENDING_SYNC_TTL_MS;
+
+  if (mapped.id) {
+    localRecetaRows.set(mapped.id, { row: { ...rawReceta, id: mapped.id }, pendingSyncUntil: until });
+  }
   if (recetasCache) {
     const existingIdx = recetasCache.findIndex((x) => x.id === mapped.id);
     if (existingIdx !== -1) recetasCache[existingIdx] = mapped;
     else recetasCache.push(mapped);
+    writeFlag(FLAG_RECETAS_KEY);
   }
   if (rawHmi && mapped.id) {
     localHmiRows.set(mapped.id, rawHmi);
+    localHmiMeta.set(mapped.id, { layout: mapped.layout, pendingSyncUntil: until });
+    writeFlag(FLAG_HMI_PREFIX + mapped.layout);
   }
+  persistPendingMutations();
   return mapped;
 }
 
 export function updateRecetaLocal(rawReceta, rawHmi) {
   const mapped = mapRecetaRow(rawReceta);
+  const until = Date.now() + PENDING_SYNC_TTL_MS;
+
+  if (mapped.id) {
+    localRecetaRows.set(mapped.id, { row: { ...rawReceta, id: mapped.id }, pendingSyncUntil: until });
+  }
   if (recetasCache) {
     const idx = recetasCache.findIndex((x) => x.id === mapped.id);
     if (idx !== -1) recetasCache[idx] = mapped;
+    else recetasCache.push(mapped);
   }
   if (rawHmi && mapped.id) {
     localHmiRows.set(mapped.id, rawHmi);
+    localHmiMeta.set(mapped.id, { layout: mapped.layout, pendingSyncUntil: until });
   }
+  persistPendingMutations();
   return mapped;
 }
 
@@ -319,14 +521,18 @@ async function fetchAndStoreRecetas() {
   syncMeta.syncing = true;
   emitSync(false);
   try {
+    await hydratePendingMutations();
     const rows = await fetchCsv(URL_RECETAS);
-    const validRows = rows.filter((r) => r.id && String(r.id).trim() !== "");
+    const now = Date.now();
+    const liveRows = rows.filter((r) => r.id && String(r.id).trim() !== "");
+    const expiredChanged = pruneExpiredPending(now);
+    const validRows = mergePendingRecetas(liveRows, now);
     const nextSig = JSON.stringify(validRows);
     const changed = Boolean(recetasCache && nextSig !== recetasRawSig);
     recetasRawSig = nextSig;
     recetasCache = validRows.map(mapRecetaRow);
-    const now = Date.now();
-    writeStorageJson(CACHE_RECETAS_KEY, { rows: validRows, updatedAt: now });
+    await writeTableCache(CACHE_RECETAS_KEY, FLAG_RECETAS_KEY, { rows: validRows, updatedAt: now });
+    if (expiredChanged) persistPendingMutations();
     syncMeta = { source: "live", updatedAt: now, syncing: false };
     emitSync(changed);
     return recetasCache;
@@ -338,13 +544,15 @@ async function fetchAndStoreRecetas() {
 }
 
 export async function loadRecetas({ force = false } = {}) {
+  await hydratePendingMutations();
   if (!force && recetasCache) return recetasCache;
 
   if (!force) {
-    const stored = readStorageJson(CACHE_RECETAS_KEY);
+    const stored = await readTableCache(CACHE_RECETAS_KEY, FLAG_RECETAS_KEY);
     if (stored && Array.isArray(stored.rows) && stored.rows.length > 0) {
-      recetasRawSig = JSON.stringify(stored.rows);
-      recetasCache = stored.rows.map(mapRecetaRow);
+      const merged = mergePendingRecetas(stored.rows, Date.now());
+      recetasRawSig = JSON.stringify(merged);
+      recetasCache = merged.map(mapRecetaRow);
       syncMeta = { source: "cache", updatedAt: stored.updatedAt || null, syncing: false };
       // Refresco silencioso en segundo plano para señal débil en planta
       fetchAndStoreRecetas().catch(() => {});
@@ -357,15 +565,23 @@ export async function loadRecetas({ force = false } = {}) {
 
 // ---------------- Carga bajo demanda de hojas HMI ----------------
 async function fetchAndStoreHmi(layoutKey, url) {
+  await hydratePendingMutations();
   const rows = await fetchCsv(url);
-  const validRows = rows.filter((r) => r.id && String(r.id).trim() !== "");
+  const now = Date.now();
+  const liveRows = rows.filter((r) => r.id && String(r.id).trim() !== "");
+  const validRows = mergePendingHmi(layoutKey, liveRows, now);
   const map = new Map(validRows.map((r) => [String(r.id).trim(), r]));
   hmiCache.set(layoutKey, map);
-  writeStorageJson(CACHE_HMI_PREFIX + layoutKey, { rows: validRows, updatedAt: Date.now() });
+  hmiUpdatedAt.set(layoutKey, now);
+  await writeTableCache(CACHE_HMI_PREFIX + layoutKey, FLAG_HMI_PREFIX + layoutKey, {
+    rows: validRows,
+    updatedAt: now
+  });
   return map;
 }
 
 export async function loadHmiRow(layout, id, { force = false } = {}) {
+  await hydratePendingMutations();
   if (!force && localHmiRows.has(id)) return localHmiRows.get(id);
 
   const key = String(layout || "").trim().toLowerCase();
@@ -377,10 +593,12 @@ export async function loadHmiRow(layout, id, { force = false } = {}) {
   }
 
   if (!force) {
-    const stored = readStorageJson(CACHE_HMI_PREFIX + key);
+    const stored = await readTableCache(CACHE_HMI_PREFIX + key, FLAG_HMI_PREFIX + key);
     if (stored && Array.isArray(stored.rows)) {
-      const map = new Map(stored.rows.map((r) => [String(r.id).trim(), r]));
+      const merged = mergePendingHmi(key, stored.rows, Date.now());
+      const map = new Map(merged.map((r) => [String(r.id).trim(), r]));
       hmiCache.set(key, map);
+      if (stored.updatedAt) hmiUpdatedAt.set(key, stored.updatedAt);
       // Refresco silencioso en segundo plano para mantener datos al día sin bloquear
       fetchAndStoreHmi(key, url).catch(() => {});
       return map.get(id) || {};
@@ -391,10 +609,12 @@ export async function loadHmiRow(layout, id, { force = false } = {}) {
     const map = await fetchAndStoreHmi(key, url);
     return map.get(id) || {};
   } catch (err) {
-    const stored = readStorageJson(CACHE_HMI_PREFIX + key);
+    const stored = await readTableCache(CACHE_HMI_PREFIX + key, FLAG_HMI_PREFIX + key);
     if (stored && Array.isArray(stored.rows)) {
-      const map = new Map(stored.rows.map((r) => [String(r.id).trim(), r]));
+      const merged = mergePendingHmi(key, stored.rows, Date.now());
+      const map = new Map(merged.map((r) => [String(r.id).trim(), r]));
       hmiCache.set(key, map);
+      if (stored.updatedAt) hmiUpdatedAt.set(key, stored.updatedAt);
       return map.get(id) || {};
     }
     throw err;
@@ -402,9 +622,42 @@ export async function loadHmiRow(layout, id, { force = false } = {}) {
 }
 
 export async function refreshAllData() {
+  await hydratePendingMutations();
+  const result = await loadRecetas({ force: true });
   hmiCache.clear();
-  localHmiRows.clear();
-  return loadRecetas({ force: true });
+  hmiUpdatedAt.clear();
+  // Solo limpia mutaciones HMI ya expiradas; preserva ediciones recientes pendientes de propagar
+  const expired = pruneExpiredPending(Date.now());
+  if (expired) persistPendingMutations();
+  return result;
+}
+
+export async function prefetchAllHmi() {
+  const entries = Object.entries(HMI_URLS || {});
+  const now = Date.now();
+  for (const [rawKey, url] of entries) {
+    const key = String(rawKey || "").trim().toLowerCase();
+    if (!key || !url) continue;
+    try {
+      let updatedAt = hmiUpdatedAt.get(key) || 0;
+      if (!updatedAt) {
+        const stored = await readTableCache(CACHE_HMI_PREFIX + key, FLAG_HMI_PREFIX + key);
+        if (stored && Array.isArray(stored.rows)) {
+          updatedAt = stored.updatedAt || 0;
+          if (!hmiCache.has(key)) {
+            const merged = mergePendingHmi(key, stored.rows, Date.now());
+            hmiCache.set(key, new Map(merged.map((r) => [String(r.id).trim(), r])));
+          }
+          if (updatedAt) hmiUpdatedAt.set(key, updatedAt);
+        }
+      }
+      if (!updatedAt || now - updatedAt > HMI_STALE_MS) {
+        await fetchAndStoreHmi(key, url);
+      }
+    } catch (e) {
+      // Silencioso: prefetch en segundo plano nunca lanza errores al caller
+    }
+  }
 }
 
 // ---------------- SKUs recientes en este dispositivo ----------------

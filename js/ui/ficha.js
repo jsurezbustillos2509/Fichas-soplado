@@ -8,6 +8,7 @@ import { renderCronoPanel, bindCronoPanel } from "./cronometro.js";
 import { renderAvanceTurno, bindAvanceTurno } from "./avance.js";
 import { saveImage } from "./exportar.js";
 import { openEditSkuFlow, openCloneSkuFlow } from "./nuevo-sku.js";
+import { openModal, closeModal } from "./modal.js";
 
 const ROLES = [
   { id: "operador", label: "Operador" },
@@ -26,33 +27,36 @@ function qrSvg(text) {
 
 function openPhotoLightbox(f) {
   if (!f.foto) return;
-  const ov = $("#ovbox");
-  if (!ov) return;
-  ov.innerHTML = `
-    <div class="ov lightbox-ov" id="lb-ov" role="dialog" aria-modal="true" aria-label="Vista ampliada de ${esc(f.sku)}">
-      <div class="lightbox-card">
-        <div class="lightbox-head">
-          <div>
-            <span class="sk-tag">${esc(f.maquina)}</span>
-            <h3>${esc(f.sku)} · ${esc(f.desc || "Envase")}</h3>
+  const ov = openModal({
+    id: "lightbox",
+    container: "#ovbox",
+    backdropSelector: "#lb-ov",
+    initialFocus: "#lb-close",
+    html: `
+      <div class="ov lightbox-ov" id="lb-ov" role="dialog" aria-modal="true" aria-label="Vista ampliada de ${esc(f.sku)}">
+        <div class="lightbox-card">
+          <div class="lightbox-head">
+            <div>
+              <span class="sk-tag">${esc(f.maquina)}</span>
+              <h3>${esc(f.sku)} · ${esc(f.desc || "Envase")}</h3>
+            </div>
+            <button class="btn ghost crono-close" id="lb-close" type="button" aria-label="Cerrar imagen">✕</button>
           </div>
-          <button class="btn ghost crono-close" id="lb-close" type="button" aria-label="Cerrar imagen">✕</button>
+          <div class="lightbox-stage">
+            ${fotoImgHtml(f, { eager: true, highPriority: true })}
+          </div>
+          <div class="lightbox-meta">
+            <span>${f.pesoG !== null ? `Peso: <b>${num(f.pesoG)} g</b>` : ""}</span>
+            <span>${f.ciclo !== null ? `Ciclo: <b>${num(f.ciclo)} s</b>` : ""}</span>
+            <span>${f.moldes && f.cavidades ? `<b>${f.moldes}×${f.cavidades} cav.</b>` : ""}</span>
+          </div>
         </div>
-        <div class="lightbox-stage">
-          ${fotoImgHtml(f, { eager: true, highPriority: true })}
-        </div>
-        <div class="lightbox-meta">
-          <span>${f.pesoG !== null ? `Peso: <b>${num(f.pesoG)} g</b>` : ""}</span>
-          <span>${f.ciclo !== null ? `Ciclo: <b>${num(f.ciclo)} s</b>` : ""}</span>
-          <span>${f.moldes && f.cavidades ? `<b>${f.moldes}×${f.cavidades} cav.</b>` : ""}</span>
-        </div>
-      </div>
-    </div>`;
+      </div>`
+  });
+  if (!ov) return;
   const img = $(".lightbox-stage img", ov);
   if (img) bindFotoFallback(img);
-  const close = () => { ov.innerHTML = ""; };
-  $("#lb-close", ov).addEventListener("click", close);
-  $("#lb-ov", ov).addEventListener("click", (e) => { if (e.target.id === "lb-ov") close(); });
+  $("#lb-close", ov)?.addEventListener("click", () => closeModal("lightbox"));
 }
 
 export function renderFicha(f, hmiRow, allFichas = []) {
@@ -91,7 +95,7 @@ export function renderFicha(f, hmiRow, allFichas = []) {
 
         <div class="info">
           <div class="kicker">Ficha de proceso · ${esPet ? "Soplado PET" : "Soplado PEAD"} · <span class="role-badge" id="role-badge"></span></div>
-          <div class="sku-big">${esc(f.sku)}</div>
+          <h1 class="sku-big">${esc(f.sku)}</h1>
           <div class="desc-big">${f.desc ? esc(f.desc) : '<span class="pend-inline">Descripción por registrar</span>'}</div>
           <div class="chips">
             <span class="chip plate-chip">MÁQUINA ${esc(f.maquina)}</span>
@@ -115,16 +119,16 @@ export function renderFicha(f, hmiRow, allFichas = []) {
         </div>
       </div>
 
-      <nav class="role-bar" id="role-bar" data-no-export="true" aria-label="Filtrar ficha por rol">
-        ${rolesDisponibles.map((r) => `<button class="role-btn" type="button" data-role="${r.id}">${r.label}</button>`).join("")}
+      <nav class="role-bar" id="role-bar" data-no-export="true" role="tablist" aria-label="Filtrar ficha por rol">
+        ${rolesDisponibles.map((r) => `<button class="role-btn" type="button" role="tab" aria-selected="${r.id === activeRole ? "true" : "false"}" tabindex="${r.id === activeRole ? "0" : "-1"}" aria-controls="role-content" data-role="${r.id}">${r.label}</button>`).join("")}
       </nav>
 
-      <div class="sec" id="role-content"></div>
+      <div class="sec" id="role-content" role="tabpanel"></div>
 
       ${(f.leyenda && f.leyenda.length) ? `<div class="legend">${f.leyenda.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : ""}
 
       <div class="foot">
-        <div class="qr">${qrSvg(url)}</div>
+        <div class="qr" role="img" aria-label="Código QR para abrir ficha ${esc(f.sku)}">${qrSvg(url)}</div>
         <div class="foot-info">
           <h2>Escanea para abrir esta ficha</h2>
           <code id="url">${esc(url)}</code>
@@ -140,15 +144,24 @@ export function renderFicha(f, hmiRow, allFichas = []) {
 
   $("#foto-zoom")?.addEventListener("click", () => openPhotoLightbox(f));
 
-  const paintRole = (role) => {
+  const roleBar = $("#role-bar");
+
+  const paintRole = (role, { focusTab = false } = {}) => {
     activeRole = role;
     try { localStorage.setItem("fp-role", role); } catch (e) {}
 
     const label = ROLES.find((r) => r.id === role)?.label || "Operador";
     $("#role-badge").textContent = `Vista: ${label}`;
-    document.querySelectorAll("#role-bar .role-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.role === role);
+    let activeBtn = null;
+    roleBar.querySelectorAll(".role-btn").forEach((b) => {
+      const isAct = b.dataset.role === role;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-selected", isAct ? "true" : "false");
+      b.setAttribute("tabindex", isAct ? "0" : "-1");
+      if (isAct) activeBtn = b;
     });
+    if (focusTab && activeBtn) activeBtn.focus();
+
     const showMeta = role === "operador" || role === "todo";
     $("#lcd-meta").hidden = !showMeta;
 
@@ -182,9 +195,24 @@ export function renderFicha(f, hmiRow, allFichas = []) {
     box.classList.add("role-anim");
   };
 
-  $("#role-bar").addEventListener("click", (e) => {
+  roleBar.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-role]");
     if (btn) paintRole(btn.dataset.role);
+  });
+
+  roleBar.addEventListener("keydown", (e) => {
+    const tabs = [...roleBar.querySelectorAll('[role="tab"]')];
+    const currentIdx = tabs.indexOf(document.activeElement);
+    if (currentIdx === -1) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (currentIdx + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = tabs.length - 1;
+    if (nextIdx !== -1) {
+      e.preventDefault();
+      paintRole(tabs[nextIdx].dataset.role, { focusTab: true });
+    }
   });
 
   $("#back").addEventListener("click", () => {

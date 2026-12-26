@@ -1,10 +1,10 @@
 import { CATEGORIAS } from "./config.js";
-import { loadRecetas, loadHmiRow, refreshAllData, onSyncUpdate, hasRecetasCache, hasHmiCache } from "./datos.js";
+import { loadRecetas, loadHmiRow, refreshAllData, onSyncUpdate, hasRecetasCache, hasHmiCache, prefetchAllHmi } from "./datos.js";
 import { $, toast } from "./ui/bloques.js";
 import { renderCategorias } from "./ui/categorias.js";
 import { renderCatalog } from "./ui/catalogo.js";
 import { renderFicha } from "./ui/ficha.js";
-import { closeOverlay } from "./ui/exportar.js";
+import { closeAllModals, hasOpenModal } from "./ui/modal.js";
 import { skeletonCatalog, skeletonFicha, errorBox } from "./ui/skeleton.js";
 import { openGlobalSearch, bindGlobalSearchHotkeys } from "./ui/buscador.js";
 
@@ -36,8 +36,13 @@ function applyTheme() {
   const meta = THEME_META[theme];
   const ico = $("#theme-ico");
   const lbl = $("#theme-lbl");
+  const btn = $("#theme");
   if (ico) ico.textContent = meta.icon;
   if (lbl) lbl.textContent = meta.label;
+  if (btn) {
+    const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+    btn.setAttribute("aria-label", `Tema actual: ${meta.label}. Cambiar a ${THEME_META[next].label}`);
+  }
 }
 
 $("#theme")?.addEventListener("click", () => {
@@ -47,6 +52,86 @@ $("#theme")?.addEventListener("click", () => {
 });
 applyTheme();
 
+// ---------------- Banners de estado (offline / actualización / SW) ----------------
+const offlineBanner = $("#offline-banner");
+const syncBanner = $("#sync-banner");
+
+function updateOfflineBanner() {
+  if (!offlineBanner) return;
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  offlineBanner.hidden = !offline;
+  if (offline) {
+    offlineBanner.textContent = "Sin conexión — trabajando con fichas guardadas en caché";
+  } else {
+    offlineBanner.textContent = "";
+  }
+}
+
+window.addEventListener("online", updateOfflineBanner);
+window.addEventListener("offline", updateOfflineBanner);
+updateOfflineBanner();
+
+function hideSyncBanner() {
+  if (!syncBanner) return;
+  syncBanner.hidden = true;
+  syncBanner.innerHTML = "";
+}
+
+function showSyncBanner(message, btnLabel, onAction) {
+  if (!syncBanner) {
+    toast(message);
+    return;
+  }
+  syncBanner.hidden = false;
+  syncBanner.innerHTML = `
+    <span class="status-banner-txt">${message}</span>
+    <button class="btn-mini" id="sync-banner-act" type="button">${btnLabel}</button>
+    <button class="status-banner-close" id="sync-banner-close" type="button" aria-label="Descartar aviso">✕</button>`;
+  $("#sync-banner-act", syncBanner)?.addEventListener("click", () => {
+    hideSyncBanner();
+    onAction();
+  });
+  $("#sync-banner-close", syncBanner)?.addEventListener("click", hideSyncBanner);
+}
+
+// ---------------- Registro de Service Worker ----------------
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("./sw.js").then((reg) => {
+    const notifyUpdate = (worker) => {
+      if (!worker) return;
+      showSyncBanner(
+        "Nueva versión disponible de la aplicación",
+        "Actualizar ahora",
+        () => {
+          worker.postMessage({ type: "SKIP_WAITING" });
+        }
+      );
+    };
+
+    if (reg.waiting && navigator.serviceWorker.controller) {
+      notifyUpdate(reg.waiting);
+    }
+
+    reg.addEventListener("updatefound", () => {
+      const installing = reg.installing;
+      if (!installing) return;
+      installing.addEventListener("statechange", () => {
+        if (installing.state === "installed" && navigator.serviceWorker.controller) {
+          notifyUpdate(installing);
+        }
+      });
+    });
+
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
+  }).catch(() => {});
+}
+
 // ---------------- Buscador global y sincronización en vivo ----------------
 $("#btn-global-search")?.addEventListener("click", () => openGlobalSearch(() => FICHAS));
 bindGlobalSearchHotkeys(() => FICHAS);
@@ -55,28 +140,47 @@ const syncBtn = $("#btn-sync");
 const syncDot = $("#sync-dot");
 
 function updateSyncUi({ source, syncing }) {
-  if (syncBtn) syncBtn.classList.toggle("is-syncing", Boolean(syncing));
+  if (syncBtn) {
+    syncBtn.classList.toggle("is-syncing", Boolean(syncing));
+    const estado = syncing
+      ? "Sincronizando con Google Sheets"
+      : source === "live"
+        ? "Datos en línea. Toca para actualizar desde Google Sheets"
+        : "Datos desde caché local. Toca para actualizar desde Google Sheets";
+    syncBtn.setAttribute("aria-label", estado);
+  }
   if (syncDot) {
     syncDot.className = "sync-dot " + (syncing ? "syncing" : source === "live" ? "live" : "cache");
   }
 }
 
-function hasActiveModalOrInput() {
-  if (document.querySelector("#ov.open, #cmd-ov.open, #sku-ov.open, #pin-ov.open, #crono-ov.open, #lb-ov.open, .ov.open")) {
-    return true;
-  }
+function hasActiveInput() {
   const active = document.activeElement;
   return Boolean(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+}
+
+function isOnFichaRoute() {
+  const h = (location.hash || "").slice(1);
+  return h.startsWith("sku-");
 }
 
 onSyncUpdate((meta) => {
   updateSyncUi(meta);
   if (meta.fichas) FICHAS = meta.fichas;
   if (meta.updatedRecetas) {
-    if (hasActiveModalOrInput()) {
-      toast("Hay datos nuevos en Sheets (se verán al cerrar la ventana actual)");
+    if (hasOpenModal() || hasActiveInput() || isOnFichaRoute()) {
+      showSyncBanner(
+        "Hay datos nuevos en Google Sheets",
+        "Actualizar ahora",
+        () => {
+          currentId = null;
+          route();
+          toast("Catálogo actualizado desde Sheets");
+        }
+      );
       return;
     }
+    hideSyncBanner();
     currentId = null;
     route();
     toast("Catálogo actualizado desde Sheets");
@@ -86,6 +190,7 @@ onSyncUpdate((meta) => {
 syncBtn?.addEventListener("click", async () => {
   try {
     syncBtn.disabled = true;
+    hideSyncBanner();
     FICHAS = await refreshAllData();
     currentId = null;
     route();
@@ -96,6 +201,22 @@ syncBtn?.addEventListener("click", async () => {
     syncBtn.disabled = false;
   }
 });
+
+// ---------------- Prefetch suave de hojas HMI ----------------
+function schedulePrefetchHmi() {
+  const run = () => {
+    try {
+      if (typeof prefetchAllHmi === "function") {
+        Promise.resolve(prefetchAllHmi()).catch(() => {});
+      }
+    } catch (e) {}
+  };
+  if ("requestIdleCallback" in window) {
+    window.requestIdleCallback(run, { timeout: 2500 });
+  } else {
+    setTimeout(run, 1500);
+  }
+}
 
 // ---------------- Enrutador reactivo ----------------
 async function route() {
@@ -109,7 +230,7 @@ async function route() {
   if (key === currentId) return;
 
   currentId = key;
-  closeOverlay();
+  closeAllModals({ force: true, restoreFocus: false });
   window.scrollTo(0, 0);
 
   if (catMatch) {
@@ -139,9 +260,13 @@ async function route() {
   }
 }
 
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => {
+  closeAllModals({ force: true, restoreFocus: false });
+  route();
+});
 
 async function init() {
+  registerServiceWorker();
   const cachedRecetas = hasRecetasCache();
   if (!cachedRecetas) {
     $("#app").innerHTML = skeletonCatalog();
@@ -151,6 +276,7 @@ async function init() {
       ? await loadRecetas()
       : await conMinimo(loadRecetas(), 280);
     route();
+    schedulePrefetchHmi();
   } catch (err) {
     $("#app").innerHTML = errorBox("No se pudieron cargar las recetas desde Google Sheets. Verifica tu conexión o publicación CSV.", "sk-retry");
     $("#sk-retry").addEventListener("click", init);

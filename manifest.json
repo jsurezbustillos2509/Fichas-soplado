@@ -1,23 +1,60 @@
 {
+  "id": "./",
   "name": "Fichas de Proceso Soplado",
   "short_name": "SOPLADO",
   "description": "Parámetros estándar HMI, cronómetro de ciclo, calculadora de mezcla y avance de turno.",
-  "start_url": "./index.html",
+  "scope": "./",
+  "start_url": "./",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#E8EDF2",
   "theme_color": "#0F172A",
   "icons": [
     {
-      "src": "logo.png",
+      "src": "img/icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "logo.png",
+      "src": "img/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "img/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Soplado PEAD",
+      "short_name": "PEAD",
+      "description": "Abrir catálogo de máquinas de soplado PEAD",
+      "url": "./#cat-sopladora",
+      "icons": [
+        {
+          "src": "img/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Soplado PET",
+      "short_name": "PET",
+      "description": "Abrir catálogo de soplado PET",
+      "url": "./#cat-pet",
+      "icons": [
+        {
+          "src": "img/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }
