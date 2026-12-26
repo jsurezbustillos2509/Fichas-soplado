@@ -1,7 +1,12 @@
-import { $, esc, num, n1, stats, secH } from "./bloques.js";
+import { $, esc, num, n1, stats, secH, toast } from "./bloques.js";
 import { getCategoriaByLayout } from "../config.js";
+import { getTurnoConfig, onTurnoConfigChange } from "./turno-config.js";
 
-const HORAS_TURNO = 7.2;
+const SACO_KG = 25;
+
+const vib = (pat = 25) => {
+  try { if (navigator.vibrate) navigator.vibrate(pat); } catch (e) {}
+};
 
 function flash(...els) {
   els.forEach((el) => {
@@ -12,16 +17,95 @@ function flash(...els) {
   });
 }
 
+function fechaBolivia() {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/La_Paz",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(new Date());
+  } catch (e) {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+}
+
+function prepKey(id) {
+  return `fp-mol-prep-${id}-${fechaBolivia()}`;
+}
+
+function loadPrepCount(id) {
+  try {
+    const raw = localStorage.getItem(prepKey(id));
+    if (!raw) return 0;
+    const n = Math.floor(Number(raw));
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function savePrepCount(id, count) {
+  try {
+    localStorage.setItem(prepKey(id), String(Math.max(0, Math.floor(count))));
+  } catch (e) {}
+}
+
+function fmtSacos(kg) {
+  if (!(kg > 0)) return "0 kg";
+  const sacos = Math.floor(kg / SACO_KG);
+  const resto = +(kg - sacos * SACO_KG).toFixed(1);
+  if (sacos === 0) return `${n1(resto)} kg`;
+  const sacoLbl = sacos === 1 ? "saco" : "sacos";
+  return resto >= 0.05
+    ? `${sacos} ${sacoLbl} + ${n1(resto)} kg`
+    : `${sacos} ${sacoLbl} de 25 kg`;
+}
+
+function renderPesoCard(f, s) {
+  const hasPeso = f.pesoG !== null && f.pesoG > 0;
+  const tol = f.tolerancias && typeof f.tolerancias === "object" ? f.tolerancias : null;
+  const minG = tol && tol.pesoMinG > 0 ? tol.pesoMinG : null;
+  const maxG = tol && tol.pesoMaxG > 0 ? tol.pesoMaxG : null;
+  const brutoG = tol && tol.pesoBrutoG > 0 ? tol.pesoBrutoG : null;
+
+  let sub = "pendiente peso";
+  if (hasPeso) {
+    const parts = [];
+    if (minG !== null && maxG !== null) {
+      parts.push(`banda ${num(minG)}–${num(maxG)} g`);
+    }
+    if (brutoG !== null) {
+      parts.push(`neto ${num(f.pesoG)} g / bruto ${num(brutoG)} g`);
+    } else if (minG === null && maxG === null) {
+      parts.push("peso neto");
+    }
+    if (s.porCiclo !== null) {
+      parts.push(`${num(+(f.pesoG * s.porCiclo).toFixed(1))} g/ciclo`);
+    }
+    sub = parts.join(" · ");
+  }
+
+  return `
+      <div class="stat">
+        <span class="n${hasPeso ? "" : " pend-stat"}">${hasPeso ? num(f.pesoG) + " g" : "Por registrar"}</span>
+        <span class="l">Peso del envase</span>
+        <span class="h">${esc(sub)}</span>
+      </div>`;
+}
+
 // ================= VISTA OPERADOR =================
 
 export function renderOperador(f) {
   const s = stats(f);
+  const horasTurno = getTurnoConfig().horas;
   const esPet = getCategoriaByLayout(f.layout)?.id === "pet";
   const tieneEnvBolsa = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0;
   const tieneBolsas = f.bolsas !== null && f.bolsas > 0;
   const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
   const bolsasTurnoStd = tieneBolsas
-    ? (esBolsasHora ? Math.floor(f.bolsas * HORAS_TURNO) : f.bolsas)
+    ? (esBolsasHora ? Math.floor(f.bolsas * horasTurno) : f.bolsas)
     : null;
 
   const bolsasHoraTxt = tieneEnvBolsa && s.bolsasHora !== null
@@ -34,6 +118,8 @@ export function renderOperador(f) {
   const moldesSub = s.porCiclo !== null
     ? `${f.moldes} ${f.moldes === 1 ? "molde" : "moldes"} × ${f.cavidades} cav.`
     : "pendiente moldes/cav.";
+
+  const pesoCard = renderPesoCard(f, s);
 
   const tarjetasEstandar = esPet
     ? `
@@ -55,13 +141,9 @@ export function renderOperador(f) {
       <div class="stat">
         <span class="n${tieneBolsas ? "" : " pend-stat"}">${tieneBolsas ? num(bolsasTurnoStd) : "Por registrar"}</span>
         <span class="l">Bolsas por turno</span>
-        <span class="h">${esBolsasHora && tieneBolsas ? `${num(f.bolsas)}/h × 7,2 h` : "turno de 7,2 h"}</span>
+        <span class="h" id="op-bolsas-turno-sub">${esBolsasHora && tieneBolsas ? `${num(f.bolsas)}/h × ${n1(horasTurno)} h` : `turno de ${n1(horasTurno)} h`}</span>
       </div>
-      <div class="stat">
-        <span class="n${f.pesoG !== null && f.pesoG > 0 ? "" : " pend-stat"}">${f.pesoG !== null && f.pesoG > 0 ? num(f.pesoG) + " g" : "Por registrar"}</span>
-        <span class="l">Peso del envase</span>
-        <span class="h">${f.pesoG !== null && s.porCiclo !== null ? `${num(f.pesoG * s.porCiclo)} g por ciclo` : "pendiente peso"}</span>
-      </div>`
+      ${pesoCard}`
     : `
       <div class="stat">
         <span class="n${s.porCiclo !== null ? "" : " pend-stat"}">${s.porCiclo !== null ? s.porCiclo : "Por registrar"}</span>
@@ -88,11 +170,7 @@ export function renderOperador(f) {
         <span class="l">${tieneEnvBolsa || esBolsasHora ? "Bolsas por hora" : "Bolsas estándar"}</span>
         <span class="h">${bolsasSub}</span>
       </div>
-      <div class="stat">
-        <span class="n${f.pesoG !== null && f.pesoG > 0 ? "" : " pend-stat"}">${f.pesoG !== null && f.pesoG > 0 ? num(f.pesoG) + " g" : "Por registrar"}</span>
-        <span class="l">Peso del envase</span>
-        <span class="h">${f.pesoG !== null && s.porCiclo !== null ? `${num(f.pesoG * s.porCiclo)} g por ciclo` : "pendiente peso"}</span>
-      </div>`;
+      ${pesoCard}`;
 
   return `
     ${secH("OPERACIÓN", "Estándar operativo del puesto", "Meta y ritmo de producción")}
@@ -103,10 +181,10 @@ export function renderOperador(f) {
       <div class="calc-controls">
         <button class="pill-btn" type="button" data-hrs="1">1 h</button>
         <button class="pill-btn" type="button" data-hrs="4">4 h</button>
-        <button class="pill-btn active" type="button" data-hrs="7.2">7,2 h (Turno)</button>
+        <button class="pill-btn active" type="button" data-hrs-turno="1" data-hrs="${horasTurno}">${n1(horasTurno)} h (Turno)</button>
         <label class="calc-inline-lbl">
           Horas:
-          <input class="calc-input" id="op-hrs" type="number" min="0.1" max="24" step="0.1" value="7.2">
+          <input class="calc-input" id="op-hrs" type="number" min="0.1" max="24" step="0.1" value="${horasTurno}">
         </label>
       </div>
       <div class="mix-grid">
@@ -137,21 +215,28 @@ export function bindOperador(f) {
   const s = stats(f);
   const esPet = getCategoriaByLayout(f.layout)?.id === "pet";
   const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
-  const bolsasTurno = f.bolsas !== null && f.bolsas > 0
-    ? (esBolsasHora ? f.bolsas * HORAS_TURNO : f.bolsas)
-    : 0;
   const input = $("#op-hrs", box);
+  const btnTurno = box.querySelector("[data-hrs-turno]");
   const btns = [...box.querySelectorAll("[data-hrs]")];
+  const elBolsasTurnoSub = $("#op-bolsas-turno-sub");
 
   const elBolsas = $("#op-res-bolsas", box);
   const elEnv = $("#op-res-env", box);
   const elKg = $("#op-res-kg", box);
 
+  const getBolsasTurno = (horasTurno) => (
+    f.bolsas !== null && f.bolsas > 0
+      ? (esBolsasHora ? f.bolsas * horasTurno : f.bolsas)
+      : 0
+  );
+
   const update = (hrs, animar = true) => {
+    const horasTurno = getTurnoConfig().horas;
+    const bolsasTurno = getBolsasTurno(horasTurno);
     const h = Math.max(0, Number(hrs) || 0);
 
     if (esPet) {
-      const totalBolsas = bolsasTurno > 0 ? (bolsasTurno * h) / HORAS_TURNO : 0;
+      const totalBolsas = bolsasTurno > 0 ? (bolsasTurno * h) / horasTurno : 0;
       const totalEnv = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0
         ? Math.round(totalBolsas * f.envasesPorBolsa)
         : 0;
@@ -167,7 +252,7 @@ export function bindOperador(f) {
       const totalEnv = s.teorico !== null ? Math.round(s.teorico * h) : 0;
       const totalBolsas = f.envasesPorBolsa > 0 && s.teorico !== null
         ? totalEnv / f.envasesPorBolsa
-        : (bolsasTurno > 0 ? (bolsasTurno * h) / HORAS_TURNO : 0);
+        : (bolsasTurno > 0 ? (bolsasTurno * h) / horasTurno : 0);
       const totalKg = f.pesoG > 0 ? (totalEnv * f.pesoG) / 1000 : 0;
 
       elBolsas.innerHTML = (f.envasesPorBolsa > 0 && s.teorico !== null) || bolsasTurno > 0
@@ -192,7 +277,26 @@ export function bindOperador(f) {
     update(b.dataset.hrs, true);
   }));
   input.addEventListener("input", () => update(input.value, true));
-  update(HORAS_TURNO, false);
+
+  const off = onTurnoConfigChange((cfg) => {
+    if (!box.isConnected) {
+      off();
+      return;
+    }
+    if (btnTurno) {
+      btnTurno.dataset.hrs = cfg.horas;
+      btnTurno.textContent = `${n1(cfg.horas)} h (Turno)`;
+    }
+    if (elBolsasTurnoSub && f.bolsas > 0) {
+      elBolsasTurnoSub.textContent = esBolsasHora
+        ? `${num(f.bolsas)}/h × ${n1(cfg.horas)} h`
+        : `turno de ${n1(cfg.horas)} h`;
+    }
+    input.value = cfg.horas;
+    update(cfg.horas, true);
+  });
+
+  update(getTurnoConfig().horas, false);
 }
 
 // ================= VISTA MOLINERO =================
@@ -214,6 +318,7 @@ export function renderMolinero(f) {
   const tieneMaster = Boolean(p.master.nombre || p.master.gr > 0);
   const tieneMasterCalc = p.master.gr > 0;
   const tieneMolido = p.molido.minKg !== null || p.molido.maxKg !== null;
+  const fechaHoy = fechaBolivia();
 
   return `
     ${secH("PREPARADA / MOLINO", "Calculadora interactiva de mezcla", `Base estándar: ${num(baseKg)} kg de ${p.mp1.nombre || "MP1"}`)}
@@ -235,6 +340,14 @@ export function renderMolinero(f) {
           </label>` : ""}
         </div>
       </div>
+
+      ${tieneMasterCalc ? `
+      <div class="mol-master-mode" role="group" aria-label="Modo de ajuste de Masterbatch">
+        <span class="mol-mode-lbl">Al editar Master:</span>
+        <button class="pill-btn active" type="button" data-master-mode="scale">Escalar mezcla</button>
+        <button class="pill-btn" type="button" data-master-mode="solo">Ajustar solo % master</button>
+        <span class="mol-master-pct" id="mol-master-pct"></span>
+      </div>` : ""}
 
       <input class="calc-slider" id="mol-slider" type="range" min="0" max="${baseKg * 2}" step="0.5" value="${baseKg}" aria-label="Ajustar kilos de materia prima principal">
 
@@ -273,7 +386,26 @@ export function renderMolinero(f) {
         </div>` : ""}
       </div>
 
+      <div class="mol-sacks" id="mol-sacks"></div>
+      <div class="mol-warn" id="mol-warn" hidden role="alert"></div>
+
       <p class="note" id="mol-total"></p>
+
+      <div class="mol-prep-box" id="mol-prep-box" data-no-export="true">
+        <div class="mol-prep-head">
+          <span class="k-code">PREPARADAS DEL TURNO (${fechaHoy})</span>
+          <span class="mol-prep-meta" id="mol-prep-meta"></span>
+        </div>
+        <div class="mol-prep-row">
+          <button class="btn" id="mol-prep-minus" type="button" aria-label="Restar 1 preparada">−1</button>
+          <span class="mol-prep-count" id="mol-prep-count">0</span>
+          <button class="btn solid" id="mol-prep-plus" type="button">+1 preparada</button>
+          <button class="pill-btn" id="mol-prep-reset" type="button">Reiniciar</button>
+        </div>
+        <div class="av-prog-track" aria-hidden="true">
+          <div class="av-prog-fill" id="mol-prep-fill" style="width:0%"></div>
+        </div>
+      </div>
     </div>`;
 }
 
@@ -290,28 +422,77 @@ export function bindMolinero(f) {
   const cardMaster = $("#mol-card-master", box);
   const ratioBar = $("#mol-ratio-bar", box);
   const ratioLegend = $("#mol-ratio-legend", box);
+  const elSacks = $("#mol-sacks", box);
+  const elWarn = $("#mol-warn", box);
+  const elMasterPct = $("#mol-master-pct", box);
   const btns = [...box.querySelectorAll("[data-mult]")];
+  const modeBtns = [...box.querySelectorAll("[data-master-mode]")];
+
+  const elPrepMeta = $("#mol-prep-meta", box);
+  const elPrepCount = $("#mol-prep-count", box);
+  const elPrepFill = $("#mol-prep-fill", box);
 
   const s = stats(f);
-  const kgTurno = f.pesoG > 0 && s.teorico > 0 ? (Math.round(s.teorico * HORAS_TURNO) * f.pesoG) / 1000 : 0;
+  const kgHora = f.pesoG > 0 && s.teorico > 0 ? (s.teorico * f.pesoG) / 1000 : 0;
   const baseSinMolido = baseKg + (p.mp2.kg || 0) + baseMaster / 1000;
   const pesoBaseMin = baseSinMolido + (p.molido.minKg ?? p.molido.maxKg ?? 0);
   const pesoBaseMax = baseSinMolido + (p.molido.maxKg ?? p.molido.minKg ?? 0);
-  let refTurnoTxt = "";
-  if (kgTurno > 0 && pesoBaseMin > 0) {
+
+  let masterMode = "scale"; // "scale" | "solo"
+  let currentKg = baseKg;
+  let masterSoloGr = baseMaster;
+  let prepCount = loadPrepCount(f.id);
+
+  const calcPrepEst = () => {
+    const horasTurno = getTurnoConfig().horas;
+    const kgTurno = kgHora > 0 ? kgHora * horasTurno : 0;
+    if (!(kgTurno > 0 && pesoBaseMin > 0)) {
+      return { horasTurno, kgTurno: 0, prepMin: 0, prepMax: 0, prepAvg: 0, txt: "" };
+    }
     const prepMin = kgTurno / pesoBaseMax;
     const prepMax = kgTurno / pesoBaseMin;
+    const prepAvg = (prepMin + prepMax) / 2;
     const rangoPrep = Math.abs(prepMax - prepMin) >= 0.05 ? `${n1(prepMin)} a ${n1(prepMax)}` : n1(prepMin);
-    refTurnoTxt = ` · Turno 7,2 h (${n1(kgTurno)} kg): aprox. <b>${rangoPrep} preparadas</b>.`;
-  }
+    return {
+      horasTurno,
+      kgTurno,
+      prepMin,
+      prepMax,
+      prepAvg,
+      txt: ` · Turno ${n1(horasTurno)} h (${n1(kgTurno)} kg): aprox. <b>${rangoPrep} preparadas</b>.`
+    };
+  };
+
+  const paintPrep = () => {
+    const est = calcPrepEst();
+    if (elPrepCount) elPrepCount.textContent = String(prepCount);
+    if (est.prepAvg > 0) {
+      const target = Math.max(1, Math.ceil(est.prepAvg));
+      const pct = Math.min(100, Math.round((prepCount / target) * 100));
+      if (elPrepMeta) elPrepMeta.textContent = `${prepCount} / ~${n1(est.prepAvg)} est. (${pct}%)`;
+      if (elPrepFill) {
+        elPrepFill.style.width = `${pct}%`;
+        elPrepFill.className = `av-prog-fill${prepCount >= target ? " ok" : ""}`;
+      }
+    } else {
+      if (elPrepMeta) elPrepMeta.textContent = `${prepCount} hechas hoy`;
+      if (elPrepFill) elPrepFill.style.width = "0%";
+    }
+  };
 
   const update = (kgActual, origen = "mp1") => {
-    const kg = Math.max(0, Number(kgActual) || 0);
+    currentKg = Math.max(0, Number(kgActual) || 0);
+    const kg = currentKg;
     const ratio = kg / baseKg;
-    const grMaster = baseMaster * ratio;
+    const grMaster = masterMode === "solo" && inputMaster
+      ? masterSoloGr
+      : baseMaster * ratio;
 
     if (origen !== "mp1") input.value = +kg.toFixed(1);
-    if (inputMaster && origen !== "master") inputMaster.value = Math.round(grMaster);
+    if (inputMaster && origen !== "master") {
+      inputMaster.value = Math.round(grMaster);
+      if (masterMode === "scale") masterSoloGr = grMaster;
+    }
     if (kg > Number(slider.max)) slider.max = Math.ceil(kg * 1.25);
     if (origen !== "slider") slider.value = kg;
 
@@ -325,10 +506,17 @@ export function bindMolinero(f) {
     const kgMp2 = (p.mp2.kg || 0) * ratio;
     if (elMp2) elMp2.innerHTML = `${n1(kgMp2)} <small>kg</small>`;
 
+    const virgenKg = kg + kgMp2;
+    const masterPct = virgenKg > 0 ? (grMaster / (virgenKg * 10)) : 0;
+    if (elMasterPct) {
+      elMasterPct.innerHTML = `Master sobre virgen: <b>${masterPct.toFixed(2).replace(".", ",")}%</b>`;
+    }
+
     const elMaster = $("#mol-q-master", box);
     if (elMaster) {
       const extraKg = grMaster >= 1000 ? ` <small>(${(grMaster / 1000).toFixed(2).replace(".", ",")} kg)</small>` : "";
-      elMaster.innerHTML = `${Math.round(grMaster)} <small>g</small>${extraKg}`;
+      const pctSub = virgenKg > 0 ? ` <small>· ${masterPct.toFixed(2).replace(".", ",")}% s/v</small>` : "";
+      elMaster.innerHTML = `${Math.round(grMaster)} <small>g</small>${extraKg}${pctSub}`;
     }
 
     const elMolido = $("#mol-q-molido", box);
@@ -361,13 +549,58 @@ export function bindMolinero(f) {
       ratioLegend.innerHTML = "";
     }
 
+    // Peso total de la preparada
     const baseTotal = kg + kgMp2 + masterKg;
     const totMin = baseTotal + (minM ?? maxM ?? 0);
     const totMax = baseTotal + (maxM ?? minM ?? 0);
     const totTxt = minM !== null && maxM !== null && Math.abs(totMax - totMin) >= 0.05
       ? `${n1(totMin)} a ${n1(totMax)}`
       : n1(totMin);
-    $("#mol-total", box).innerHTML = `Proporción activa: <b>${Math.round(ratio * 100)}%</b> de una preparada base · Peso total aprox. de la mezcla: <b>${totTxt} kg</b>${refTurnoTxt || "."}`;
+
+    // Sacos de 25 kg + autonomía de tolva
+    if (elSacks) {
+      const items = [
+        `<span><b>${esc(p.mp1.nombre || "MP1")}:</b> ${fmtSacos(kg)}</span>`
+      ];
+      if (kgMp2 > 0) {
+        items.push(`<span><b>${esc(p.mp2.nombre || "MP2")}:</b> ${fmtSacos(kgMp2)}</span>`);
+      }
+      if (kgHora > 0 && sumMix > 0) {
+        const autoH = sumMix / kgHora;
+        items.push(`<span><b>Autonomía tolva:</b> ~${n1(autoH)} h (${n1(kgHora)} kg/h)</span>`);
+      }
+      elSacks.innerHTML = items.join(" · ");
+    }
+
+    // Alerta % molido (> 25 % ámbar, > 35 % rojo)
+    if (elWarn) {
+      const molMinVal = minM ?? maxM ?? 0;
+      const molMaxVal = maxM ?? minM ?? 0;
+      const denomMin = baseTotal + molMinVal;
+      const denomMax = baseTotal + molMaxVal;
+      const pctMolMin = denomMin > 0 ? (molMinVal / denomMin) * 100 : 0;
+      const pctMolMax = denomMax > 0 ? (molMaxVal / denomMax) * 100 : 0;
+      const pctTxt = Math.abs(pctMolMax - pctMolMin) >= 0.2
+        ? `${n1(pctMolMin)}–${n1(pctMolMax)}%`
+        : `${n1(pctMolMax)}%`;
+
+      if (pctMolMax > 35) {
+        elWarn.hidden = false;
+        elWarn.className = "mol-warn bad";
+        elWarn.textContent = `⚠ Molido ${pctTxt} — Exceso de molido: riesgo de fragilidad / líneas de flujo.`;
+      } else if (pctMolMax > 25) {
+        elWarn.hidden = false;
+        elWarn.className = "mol-warn warn";
+        elWarn.textContent = `⚠ Molido ${pctTxt} — Porcentaje alto (> 25 %): vigilar resistencia e impacto del envase.`;
+      } else {
+        elWarn.hidden = true;
+        elWarn.className = "mol-warn";
+        elWarn.textContent = "";
+      }
+    }
+
+    const est = calcPrepEst();
+    $("#mol-total", box).innerHTML = `Proporción activa: <b>${Math.round(ratio * 100)}%</b> de una preparada base · Peso total aprox. de la mezcla: <b>${totTxt} kg</b>${est.txt || "."}`;
 
     btns.forEach((b) => b.classList.toggle("active", Math.abs(Number(b.dataset.mult) - ratio) < 0.01));
     if (origen !== "init" && origen !== "slider") {
@@ -377,17 +610,80 @@ export function bindMolinero(f) {
 
   btns.forEach((b) => b.addEventListener("click", () => {
     const val = +(baseKg * Number(b.dataset.mult)).toFixed(2);
+    if (masterMode === "scale") masterSoloGr = baseMaster * Number(b.dataset.mult);
     update(val, "btn");
   }));
   slider.addEventListener("input", () => update(slider.value, "slider"));
   slider.addEventListener("change", () => flash($("#mol-q-mp1", box), $("#mol-q-mp2", box), $("#mol-q-master", box), $("#mol-q-molido", box)));
   input.addEventListener("input", () => update(input.value, "mp1"));
+
+  modeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      masterMode = btn.dataset.masterMode === "solo" ? "solo" : "scale";
+      modeBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      if (masterMode === "solo" && inputMaster) {
+        masterSoloGr = Math.max(0, Number(inputMaster.value) || 0);
+      } else if (masterMode === "scale") {
+        update(currentKg, "mode");
+      }
+    });
+  });
+
   if (inputMaster && baseMaster > 0) {
     inputMaster.addEventListener("input", () => {
       const gr = Math.max(0, Number(inputMaster.value) || 0);
-      update((gr / baseMaster) * baseKg, "master");
+      masterSoloGr = gr;
+      if (masterMode === "solo") {
+        update(currentKg, "master");
+      } else {
+        update((gr / baseMaster) * baseKg, "master");
+      }
     });
   }
 
+  // Contador +1 preparada del turno
+  const btnPrepPlus = $("#mol-prep-plus", box);
+  const btnPrepMinus = $("#mol-prep-minus", box);
+  const btnPrepReset = $("#mol-prep-reset", box);
+  if (btnPrepPlus) {
+    btnPrepPlus.addEventListener("click", () => {
+      vib(30);
+      prepCount += 1;
+      savePrepCount(f.id, prepCount);
+      paintPrep();
+      flash(elPrepCount);
+    });
+  }
+  if (btnPrepMinus) {
+    btnPrepMinus.addEventListener("click", () => {
+      if (prepCount <= 0) return;
+      vib(20);
+      prepCount -= 1;
+      savePrepCount(f.id, prepCount);
+      paintPrep();
+      flash(elPrepCount);
+    });
+  }
+  if (btnPrepReset) {
+    btnPrepReset.addEventListener("click", () => {
+      if (!window.confirm("¿Reiniciar el contador de preparadas de hoy?")) return;
+      vib([20, 30, 20]);
+      prepCount = 0;
+      savePrepCount(f.id, prepCount);
+      paintPrep();
+      toast("Contador de preparadas reiniciado");
+    });
+  }
+
+  const off = onTurnoConfigChange(() => {
+    if (!box.isConnected) {
+      off();
+      return;
+    }
+    update(currentKg, "turno");
+    paintPrep();
+  });
+
   update(baseKg, "init");
+  paintPrep();
 }

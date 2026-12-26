@@ -1,7 +1,5 @@
 import { $, n1, stats, toast } from "./bloques.js";
-
-const HORAS_TURNO = 7.2;
-const MIN_COMIDA = 48; // 8,0 h - 7,2 h = 0,8 h
+import { getTurnoConfig, renderTurnoSelector, bindTurnoSelector } from "./turno-config.js";
 
 const vib = (pat = 25) => {
   try { if (navigator.vibrate) navigator.vibrate(pat); } catch (e) {}
@@ -18,56 +16,101 @@ function parseMin(hhmm) {
   return h * 60 + m;
 }
 
+function esDiaAnterior(ts) {
+  if (!ts) return false;
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return false;
+  const hoy = new Date();
+  return d.toDateString() !== hoy.toDateString() && d.getTime() < hoy.getTime();
+}
+
+function fmtFechaCorta(ts) {
+  const d = new Date(ts);
+  return d.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit" }) + " " +
+    d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+}
+
 function loadState(id) {
   try {
     const raw = localStorage.getItem(`fp-avance-${id}`);
-    if (!raw) return { ini: "", fin: "", comida: false, bolsas: 0 };
+    if (!raw) return { ini: "", fin: "", comida: false, bolsas: 0, ts: null };
     const d = JSON.parse(raw);
     return {
       ini: typeof d.ini === "string" ? d.ini : "",
       fin: typeof d.fin === "string" ? d.fin : "",
       comida: Boolean(d.comida),
-      bolsas: Math.max(0, Math.floor(Number(d.bolsas) || 0))
+      bolsas: Math.max(0, Math.floor(Number(d.bolsas) || 0)),
+      ts: typeof d.ts === "number" ? d.ts : null
     };
   } catch (e) {
-    return { ini: "", fin: "", comida: false, bolsas: 0 };
+    return { ini: "", fin: "", comida: false, bolsas: 0, ts: null };
   }
 }
 
 function saveState(id, st) {
-  try { localStorage.setItem(`fp-avance-${id}`, JSON.stringify({ ...st, ts: Date.now() })); } catch (e) {}
+  const ts = Date.now();
+  st.ts = ts;
+  try {
+    localStorage.setItem(`fp-avance-${id}`, JSON.stringify({
+      ini: st.ini,
+      fin: st.fin,
+      comida: st.comida,
+      bolsas: st.bolsas,
+      ts
+    }));
+  } catch (e) {}
 }
 
 function clearState(id) {
   try { localStorage.removeItem(`fp-avance-${id}`); } catch (e) {}
 }
 
-function calcTiempo(ini, fin, comida) {
+function calcTiempo(ini, fin, comida, comidaMin) {
   const mIni = parseMin(ini);
   const mFin = parseMin(fin);
   if (mIni === null || mFin === null) return { valido: false, motivo: "falta" };
 
   let brutoMin = mFin - mIni;
-  if (brutoMin < 0) brutoMin += 1440;
+  let cruceMedianoche = false;
+  let posibleErrorCaptura = false;
+  let diffRetrocesoMin = 0;
+
+  if (brutoMin < 0) {
+    diffRetrocesoMin = Math.abs(brutoMin);
+    if (diffRetrocesoMin <= 30) posibleErrorCaptura = true;
+    brutoMin += 1440;
+    cruceMedianoche = true;
+  }
   if (brutoMin === 0) return { valido: false, motivo: "igual" };
 
-  const descMin = comida ? MIN_COMIDA : 0;
+  const descMin = comida ? comidaMin : 0;
   const effMin = Math.max(0, brutoMin - descMin);
-  return { valido: true, brutoH: brutoMin / 60, effH: effMin / 60, effMin, descMin };
+  return {
+    valido: true,
+    brutoH: brutoMin / 60,
+    effH: effMin / 60,
+    effMin,
+    descMin,
+    cruceMedianoche,
+    posibleErrorCaptura,
+    diffRetrocesoMin
+  };
 }
 
-function evaluarAvance(f, st) {
+function evaluarAvance(f, st, cfg) {
+  const horasTurno = cfg.horas;
+  const comidaMin = cfg.comidaMin;
   const s = stats(f);
   const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
   const metaTurno = f.bolsas > 0
-    ? Math.floor(esBolsasHora ? f.bolsas * HORAS_TURNO : f.bolsas)
-    : (f.envasesPorBolsa > 0 && s.teorico > 0 ? Math.floor((s.teorico * HORAS_TURNO) / f.envasesPorBolsa) : 0);
+    ? Math.floor(esBolsasHora ? f.bolsas * horasTurno : f.bolsas)
+    : (f.envasesPorBolsa > 0 && s.teorico > 0 ? Math.floor((s.teorico * horasTurno) / f.envasesPorBolsa) : 0);
 
   const bolsasHora = f.envasesPorBolsa > 0 && s.teorico > 0
     ? s.teorico / f.envasesPorBolsa
-    : (esBolsasHora && f.bolsas > 0 ? f.bolsas : (metaTurno > 0 ? metaTurno / HORAS_TURNO : 0));
+    : (esBolsasHora && f.bolsas > 0 ? f.bolsas : (metaTurno > 0 ? metaTurno / horasTurno : 0));
 
-  const tiempo = calcTiempo(st.ini, st.fin, st.comida);
+  const tiempo = calcTiempo(st.ini, st.fin, st.comida, comidaMin);
   const reales = Math.max(0, Math.floor(Number(st.bolsas) || 0));
   const pctTurno = metaTurno > 0 ? Math.min(100, Math.round((reales / metaTurno) * 100)) : 0;
   const faltan = Math.max(0, metaTurno - reales);
@@ -82,15 +125,15 @@ function evaluarAvance(f, st) {
   if (metaTurno <= 0) {
     nota = "Falta cargar bolsas o envases_por_bolsa en Recetas para evaluar el avance.";
   } else if (tiempo.valido) {
-    const esperadasRaw = Math.max(0, Math.min(metaTurno, (metaTurno * tiempo.effH) / HORAS_TURNO));
+    const esperadasRaw = Math.max(0, Math.min(metaTurno, (metaTurno * tiempo.effH) / horasTurno));
     esperadas = Math.floor(esperadasRaw + 1e-9);
     pctEsperado = Math.max(0, Math.min(100, Math.round((esperadasRaw / metaTurno) * 100)));
     diff = reales - esperadas;
 
-    if (tiempo.effMin === 0 && st.comida) {
+    if (tiempo.effMin === 0 && st.comida && comidaMin > 0) {
       clase = "warn";
       etiqueta = "REVISAR COMIDA";
-      nota = "El tiempo transcurrido es menor a 48 min; desmarca la comida si aún no descansaste.";
+      nota = `El tiempo transcurrido es menor a ${comidaMin} min; desmarca la comida si aún no descansaste.`;
     } else if (diff >= 0) {
       clase = "ok";
       etiqueta = diff > 0 ? `ADELANTADO (+${diff})` : "EN META";
@@ -115,10 +158,10 @@ function evaluarAvance(f, st) {
     if (faltan === 0) {
       const extra = reales - metaTurno;
       resumenRestante = extra > 0
-        ? `Meta de 7,2 h completada (+${extra} ${extra === 1 ? "bolsa" : "bolsas"} extra).`
-        : "Meta completa de 7,2 h alcanzada.";
+        ? `Meta de ${n1(horasTurno)} h completada (+${extra} ${extra === 1 ? "bolsa" : "bolsas"} extra).`
+        : `Meta completa de ${n1(horasTurno)} h alcanzada.`;
     } else if (tiempo.valido) {
-      const restH = Math.max(0, HORAS_TURNO - tiempo.effH);
+      const restH = Math.max(0, horasTurno - tiempo.effH);
       if (restH > 0.05) {
         const ritmoNec = faltan / restH;
         const ritmoTxt = bolsasHora > 0
@@ -126,7 +169,7 @@ function evaluarAvance(f, st) {
           : ` (necesitas ${n1(ritmoNec)} bolsas/h)`;
         resumenRestante = `Faltan <b>${faltan} ${faltan === 1 ? "bolsa" : "bolsas"}</b> en ${n1(restH)} h restantes${ritmoTxt}.`;
       } else {
-        resumenRestante = `Turno de 7,2 h cumplido · Faltaron <b>${faltan} ${faltan === 1 ? "bolsa" : "bolsas"}</b> para llegar a la meta.`;
+        resumenRestante = `Turno de ${n1(horasTurno)} h cumplido · Faltaron <b>${faltan} ${faltan === 1 ? "bolsa" : "bolsas"}</b> para llegar a la meta.`;
       }
     } else {
       resumenRestante = `Faltan <b>${faltan} ${faltan === 1 ? "bolsa" : "bolsas"}</b> para completar la meta de ${metaTurno}.`;
@@ -134,7 +177,7 @@ function evaluarAvance(f, st) {
   }
 
   return {
-    metaTurno, bolsasHora, tiempo, reales, esperadas, diff,
+    horasTurno, comidaMin, metaTurno, bolsasHora, tiempo, reales, esperadas, diff,
     pctTurno, pctEsperado, faltan, clase, etiqueta, nota, resumenRestante
   };
 }
@@ -150,7 +193,9 @@ function flashEls(...els) {
 
 export function renderAvanceTurno(f) {
   const st = loadState(f.id);
+  const cfg = getTurnoConfig();
   const tieneActivo = Boolean(st.ini || st.fin || st.bolsas > 0);
+  const comidaH = (cfg.comidaMin / 60).toFixed(1).replace(".", ",");
 
   return `
     <details class="avance-acc" id="av-box" data-no-export="true" ${tieneActivo ? "open" : ""}>
@@ -162,6 +207,10 @@ export function renderAvanceTurno(f) {
       </summary>
 
       <div class="calc-box avance-body">
+        <div class="av-stale-warn" id="av-stale-warn" hidden role="alert"></div>
+
+        ${renderTurnoSelector("av")}
+
         <div class="av-times">
           <div class="av-tfield">
             <label for="av-ini">Arranque máquina</label>
@@ -179,10 +228,12 @@ export function renderAvanceTurno(f) {
           </div>
         </div>
 
+        <p class="av-time-warn" id="av-time-warn" hidden role="status"></p>
+
         <div class="av-opts">
           <label class="av-check">
             <input id="av-comida" type="checkbox" ${st.comida ? "checked" : ""}>
-            <span>Descontar comida (−48 min / 0,8 h)</span>
+            <span id="av-comida-lbl">Descontar comida (−${cfg.comidaMin} min / ${comidaH} h)</span>
           </label>
           <span class="av-eff" id="av-eff"></span>
         </div>
@@ -202,7 +253,7 @@ export function renderAvanceTurno(f) {
 
         <div class="av-prog-wrap" id="av-prog-wrap">
           <div class="av-prog-head">
-            <span id="av-prog-lbl">Avance del turno (7,2 h)</span>
+            <span id="av-prog-lbl">Avance del turno (${n1(cfg.horas)} h)</span>
             <b id="av-prog-pct">0%</b>
           </div>
           <div class="av-prog-track">
@@ -246,7 +297,11 @@ export function bindAvanceTurno(f) {
   const inBolsas = $("#av-bolsas", box);
 
   const elSumBadge = $("#av-sum-badge", box);
+  const elStaleWarn = $("#av-stale-warn", box);
+  const elTimeWarn = $("#av-time-warn", box);
+  const elComidaLbl = $("#av-comida-lbl", box);
   const elEff = $("#av-eff", box);
+  const elProgLbl = $("#av-prog-lbl", box);
   const elProgWrap = $("#av-prog-wrap", box);
   const elProgPct = $("#av-prog-pct", box);
   const elProgFill = $("#av-prog-fill", box);
@@ -262,8 +317,36 @@ export function bindAvanceTurno(f) {
   let celebrated = false;
 
   const paint = (animar = false, origen = "") => {
-    const ev = evaluarAvance(f, st);
+    const cfg = getTurnoConfig();
+    const ev = evaluarAvance(f, st, cfg);
+    const comidaH = (cfg.comidaMin / 60).toFixed(1).replace(".", ",");
     if (origen !== "bolsas") inBolsas.value = st.bolsas;
+
+    // Aviso de registro guardado de un día anterior
+    const tieneDatos = Boolean(st.ini || st.fin || st.bolsas > 0);
+    if (tieneDatos && esDiaAnterior(st.ts)) {
+      elStaleWarn.hidden = false;
+      elStaleWarn.innerHTML = `<span class="flag">OTRO DÍA</span> Este avance fue guardado el <b>${fmtFechaCorta(st.ts)}</b>. Si estás iniciando un turno nuevo, pulsa <b>Reiniciar turno</b>.`;
+    } else {
+      elStaleWarn.hidden = true;
+      elStaleWarn.innerHTML = "";
+    }
+
+    // Aviso suave cuando fin < ini y la diferencia en retroceso es <= 30 min
+    if (ev.tiempo.valido && ev.tiempo.posibleErrorCaptura) {
+      elTimeWarn.hidden = false;
+      elTimeWarn.textContent = `⚠ Hora fin es ${ev.tiempo.diffRetrocesoMin} min antes que arranque — posible error de captura (se asume cruce de medianoche).`;
+    } else {
+      elTimeWarn.hidden = true;
+      elTimeWarn.textContent = "";
+    }
+
+    if (elComidaLbl) {
+      elComidaLbl.textContent = `Descontar comida (−${cfg.comidaMin} min / ${comidaH} h)`;
+    }
+    if (elProgLbl) {
+      elProgLbl.textContent = `Avance del turno (${n1(cfg.horas)} h)`;
+    }
 
     if (ev.metaTurno > 0 && (st.bolsas > 0 || ev.tiempo.valido)) {
       elSumBadge.innerHTML = `<span class="pill ${ev.clase || "warn"}">${st.bolsas}/${ev.metaTurno} · ${ev.etiqueta}</span>`;
@@ -273,7 +356,7 @@ export function bindAvanceTurno(f) {
 
     if (ev.tiempo.valido) {
       elEff.innerHTML = st.comida
-        ? `Efectivo: <b>${n1(ev.tiempo.effH)} h</b> (${n1(ev.tiempo.brutoH)} h − 48 min)`
+        ? `Efectivo: <b>${n1(ev.tiempo.effH)} h</b> (${n1(ev.tiempo.brutoH)} h − ${cfg.comidaMin} min)`
         : `Efectivo: <b>${n1(ev.tiempo.effH)} h</b>`;
     } else {
       elEff.textContent = "Tiempo efectivo: —";
@@ -314,7 +397,7 @@ export function bindAvanceTurno(f) {
     elAndon.className = `andon av-andon${ev.clase ? ` ${ev.clase}` : ""}`;
     elPill.className = `pill${ev.clase ? ` ${ev.clase}` : ""}`;
     elPill.textContent = ev.etiqueta;
-    elMetaTxt.textContent = ev.metaTurno > 0 ? `Meta turno 7,2 h: ${ev.metaTurno} bolsas` : "";
+    elMetaTxt.textContent = ev.metaTurno > 0 ? `Meta turno ${n1(cfg.horas)} h: ${ev.metaTurno} bolsas` : "";
 
     if (ev.tiempo.valido && ev.metaTurno > 0) {
       elKpiComp.innerHTML = `${ev.reales} <small>de ${ev.esperadas} esp.</small>`;
@@ -333,6 +416,8 @@ export function bindAvanceTurno(f) {
     saveState(f.id, st);
     paint(animar, origen);
   };
+
+  bindTurnoSelector(box, () => paint(true, "turno"));
 
   inIni.addEventListener("input", () => { st.ini = inIni.value; commit(true, "ini"); });
   inFin.addEventListener("input", () => { st.fin = inFin.value; commit(true, "fin"); });
@@ -361,7 +446,7 @@ export function bindAvanceTurno(f) {
   $("#av-reset", box).addEventListener("click", () => {
     if (!window.confirm("¿Reiniciar el avance de este turno?")) return;
     vib([20, 30, 20]);
-    st.ini = ""; st.fin = ""; st.comida = false; st.bolsas = 0;
+    st.ini = ""; st.fin = ""; st.comida = false; st.bolsas = 0; st.ts = null;
     inIni.value = ""; inFin.value = ""; inComida.checked = false; inBolsas.value = 0;
     clearState(f.id);
     paint(false, "reset");

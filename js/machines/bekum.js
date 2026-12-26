@@ -41,12 +41,23 @@ export default {
       jumpLabel: "Calefacción",
       tag: "PANTALLA AJUSTE CALEFACCIÓN",
       title: "Zonas de temperatura",
-      sub: "Consigna en °C",
+      sub: "Consigna SV (°C) y lectura PV (°C) · Z9 → Z1",
       formTitle: "Zonas de temperatura (9 a 1) y turbinas",
       decimales: true,
-      zones: [9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => ({
+      zones: [
+        { n: 9, zoneName: "Tolva / Alimentación" },
+        { n: 8, zoneName: "Barril 1" },
+        { n: 7, zoneName: "Barril 2" },
+        { n: 6, zoneName: "Barril 3" },
+        { n: 5, zoneName: "Barril 4" },
+        { n: 4, zoneName: "Brida / Adaptador" },
+        { n: 3, zoneName: "Cabezal 1" },
+        { n: 2, zoneName: "Cabezal 2" },
+        { n: 1, zoneName: "Boquilla" }
+      ].map(({ n, zoneName }) => ({
         id: `Z${n}`,
         label: `Zona ${n}`,
+        zoneName,
         onKey: `calef_z${n}_on`,
         consignaKey: `calef_z${n}_consigna`,
         actualKey: `calef_z${n}_actual`
@@ -80,6 +91,7 @@ export default {
       jumpLabel: "Manga / WEG",
       tag: "MANGA",
       title: "Variador WEG y perilla",
+      sub: "Velocidad (rpm) · Corriente (A) · Frecuencia (Hz) · Perilla (%)",
       formTitle: "Variador WEG y perilla",
       items: [
         { key: "manga_rpm", label: "Velocidad", formLabel: "Velocidad (rpm)", unit: "rpm" },

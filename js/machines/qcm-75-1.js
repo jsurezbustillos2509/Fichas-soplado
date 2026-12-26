@@ -38,7 +38,7 @@ export default {
       jumpLabel: "Retardos",
       tag: "PANTALLA TIME 2",
       title: "Retardos",
-      sub: "L = izquierda · R = derecha",
+      sub: "Valores HMI (0,1 s) · L = izquierda · R = derecha",
       formTitle: "Retardos L / R",
       left: [
         { label: "Station up delay", l: "time2_Station_up_delay_L", r: "time2_Station_up_delay_R" },
@@ -46,7 +46,7 @@ export default {
         { label: "Cutter delay", l: "time2_Cutter_delay_L", r: "time2_Cutter_delay_R" },
         { label: "Station down delay", l: "time2_Station_down_delay_L", r: "time2_Station_down_delay_R" },
         { label: "Head lift delay", l: "time2_Head_lift_delay_L", r: "time2_Head_lift_delay_R" },
-        { label: "Deflash delay", l: "time2_Deflash_delay" }
+        { label: "Deflash delay (Único L+R)", l: "time2_Deflash_delay" }
       ],
       right: [
         { label: "Pin down delay", l: "time2_Pin_down_delay_L", r: "time2_Pin_down_delay_R" },
@@ -63,7 +63,7 @@ export default {
       jumpLabel: "PQ Valve",
       tag: "PANTALLAS PQ VALVE 1 Y 2",
       title: "Presión y caudal",
-      sub: "P = presión · Q = caudal",
+      sub: "P = presión (%) · Q = caudal (%)",
       formTitle: "Presión y caudal (PQ Valve 1 y 2)",
       pq1Left: [
         { label: "M. close fast", l: "pq1_M_close_fast_L", r: "pq1_M_close_fast_R" },
@@ -83,6 +83,26 @@ export default {
         { title: "R · Station up", short: "R St. up", prefix: "pq2_R_Station_up" },
         { title: "L · Station down", short: "L St. down", prefix: "pq2_L_Station_down" },
         { title: "R · Station down", short: "R St. down", prefix: "pq2_R_Station_down" }
+      ]
+    },
+    {
+      id: "temps",
+      type: "temps",
+      optional: true,
+      jumpLabel: "Temperaturas",
+      tag: "PANTALLA TEMP SETTING",
+      title: "Zonas de temperatura",
+      sub: "Consigna SV (°C) y lectura PV (°C)",
+      formTitle: "Zonas de temperatura (1 a 6)",
+      clase: "z6",
+      decimales: false,
+      zones: [
+        { id: "Z1", label: "Zona 1", zoneName: "Tolva / Alimentación", onKey: "temp_z1_on", consignaKey: "temp_z1_consigna", actualKey: "temp_z1_actual" },
+        { id: "Z2", label: "Zona 2", zoneName: "Barril 1", onKey: "temp_z2_on", consignaKey: "temp_z2_consigna", actualKey: "temp_z2_actual" },
+        { id: "Z3", label: "Zona 3", zoneName: "Barril 2", onKey: "temp_z3_on", consignaKey: "temp_z3_consigna", actualKey: "temp_z3_actual" },
+        { id: "Z4", label: "Zona 4", zoneName: "Barril 3", onKey: "temp_z4_on", consignaKey: "temp_z4_consigna", actualKey: "temp_z4_actual" },
+        { id: "Z5", label: "Zona 5", zoneName: "Cabezal", onKey: "temp_z5_on", consignaKey: "temp_z5_consigna", actualKey: "temp_z5_actual" },
+        { id: "Z6", label: "Zona 6", zoneName: "Boquilla", onKey: "temp_z6_on", consignaKey: "temp_z6_consigna", actualKey: "temp_z6_actual" }
       ]
     },
     {
