@@ -1310,7 +1310,7 @@ code {
   margin: 6px 0 12px;
 }
 .plate-chip { background: var(--amber); color: var(--on-amber); border-color: var(--amber); }
-.plate-chip-out { background: transparent; color: var(--plate-fg); border-color: rgba(148, 163, 184, 0.45); }
+.plate-chip-out { background: rgba(255, 255, 255, 0.08); color: #F8FAFC; border-color: rgba(203, 213, 225, 0.55); }
 .plate-chip-obs { background: rgba(255, 255, 255, 0.1); color: #F8FAFC; border-color: rgba(255, 255, 255, 0.22); }
 
 .lcds { grid-area: lcd; display: flex; gap: 10px; }
@@ -1710,9 +1710,9 @@ code {
   font-weight: 700;
 }
 .tr-zone.is-off { background: var(--alert); color: var(--on-alert); }
-.tr-delta { color: var(--plate-mute); }
+.tr-delta { color: #E2E8F0; font-weight: 600; }
 .thermal-svg-wrap { width: 100%; overflow-x: auto; }
-.thermal-svg { width: 100%; min-width: 340px; height: auto; display: block; }
+.thermal-svg { width: 100%; min-width: 300px; height: auto; display: block; }
 .th-grid { stroke: var(--line); stroke-dasharray: 3 4; stroke-width: 1; }
 .th-axis-lbl, .th-x-lbl { font-family: var(--font-data); font-size: 10.5px; fill: var(--steel); }
 .th-line-sv { stroke: var(--thermal); stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1200; animation: drawLine 0.9s ease both; }
@@ -2914,6 +2914,435 @@ details[open] > summary .avance-chev { transform: rotate(180deg); }
   line-height: 1.25 !important;
 }
 
+/* ============================================================================
+   12b) FASE 3 · LEAN, SMED, SEGURIDAD, TOLERANCIAS Y SECUENCIA PET
+   ============================================================================ */
+
+/* Zonas térmicas: subtítulo físico y badge Δ PV−SV */
+.zt-sub {
+  font-size: 10px;
+  color: var(--steel);
+  line-height: 1.25;
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zt-delta {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+.zt-delta.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+}
+.zt-delta.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+.zt-delta.bad {
+  background: var(--alert-soft);
+  color: var(--alert);
+  border-color: color-mix(in srgb, var(--alert) 40%, transparent);
+}
+
+/* Herramientas: holgura diametral/radial y asimetría L/R */
+.tooling-gap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 10px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+.tooling-gap.bad {
+  background: var(--alert-soft);
+  color: var(--alert);
+  border-color: color-mix(in srgb, var(--alert) 40%, transparent);
+}
+.aguja-asym {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
+  font-family: var(--font-data);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+/* Diagrama secuencial PET-1 */
+.pet-seq-wrap {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.pet-seq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 2px;
+}
+.pet-seq-title {
+  font-family: var(--font-data);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--steel);
+}
+.pet-seq-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 58px;
+  align-items: center;
+  gap: 8px;
+}
+.pet-seq-lbl {
+  font-family: var(--font-data);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.pet-seq-track {
+  height: 12px;
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+}
+.pet-seq-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--amber);
+}
+.pet-seq-bar.is-mould { background: var(--steel); }
+.pet-seq-bar.is-seal { background: var(--amber-deep); }
+.pet-seq-bar.is-stretch { background: var(--thermal); }
+.pet-seq-bar.is-blow-l { background: var(--thermal-2); }
+.pet-seq-bar.is-blow-r { background: color-mix(in srgb, var(--thermal-2) 72%, var(--ink)); }
+.pet-seq-bar.is-excr-l { background: var(--ok); }
+.pet-seq-bar.is-excr-r { background: color-mix(in srgb, var(--ok) 72%, var(--ink)); }
+.pet-seq-val {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--ink);
+}
+
+/* Turno compartido (avance & calculadora) */
+.turno-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+}
+.turno-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Cronómetro multipunto y laps */
+.crono-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.crono-laps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.crono-lap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--ink-soft);
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Calculadora / molinero: bolsas, alertas y modo preparación */
+.mol-sacks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-data);
+  font-size: 11.5px;
+  color: var(--steel);
+}
+.mol-warn {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--steel);
+  background: var(--panel-2);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.mol-warn.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  border-left-color: var(--ok);
+}
+.mol-warn.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  border-left-color: var(--warn);
+}
+.mol-warn.bad {
+  background: var(--alert-soft);
+  color: var(--alert);
+  border-color: color-mix(in srgb, var(--alert) 40%, transparent);
+  border-left-color: var(--alert);
+}
+.mol-prep-box {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mol-prep-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.mol-master-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+/* Badge de SKU activo en máquina */
+.active-sku-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  font-family: var(--font-data);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Modal SMED · Cambio de molde */
+.smed-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(920px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 20px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+}
+.smed-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.smed-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.smed-purge-alert {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
+  border-left: 4px solid var(--warn);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.smed-diff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.smed-diff-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.4fr) minmax(70px, 1fr) auto minmax(70px, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.smed-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.smed-timer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Seguridad industrial (EPP, LOTO) y diagnóstico rápido */
+.safety-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.epp-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.epp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.loto-banner {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--alert-soft);
+  color: var(--alert);
+  border: 1px solid color-mix(in srgb, var(--alert) 42%, transparent);
+  border-left: 4px solid var(--alert);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.trouble-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.trouble-item {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--thermal-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+/* Responsive móvil <= 640px: perfil térmico sin scroll horizontal forzado */
+@media (max-width: 640px) {
+  .thermal-svg-wrap {
+    overflow-x: visible;
+  }
+  .thermal-svg {
+    min-width: 0;
+    width: 100%;
+  }
+  .pet-seq-row {
+    grid-template-columns: 82px minmax(0, 1fr) 52px;
+    gap: 6px;
+  }
+  .smed-diff-row {
+    grid-template-columns: minmax(86px, 1.2fr) minmax(54px, 1fr) auto minmax(54px, 1fr);
+    gap: 6px;
+    font-size: 11px;
+  }
+}
+
 /* 13) IMPRESIÓN A4 ISO 9001 (AHORRO DE TÓNER >70 %) */
 @media print {
   @page {
@@ -2973,6 +3402,11 @@ details[open] > summary .avance-chev { transform: rotate(180deg); }
   .avance-acc,
   .crono-trigger,
   .crono-strip,
+  .crono-mode-bar,
+  .turno-bar,
+  .smed-timer-bar,
+  .mol-prep-box,
+  .active-sku-badge,
   .calc-controls,
   #mol-slider,
   #ov,

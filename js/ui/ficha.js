@@ -9,6 +9,12 @@ import { renderAvanceTurno, bindAvanceTurno } from "./avance.js";
 import { saveImage } from "./exportar.js";
 import { openEditSkuFlow, openCloneSkuFlow } from "./nuevo-sku.js";
 import { openModal, closeModal } from "./modal.js";
+import {
+  openSmedModal,
+  isActiveSku,
+  setActiveSkuForMachine,
+  renderSafetyAndTroubleshooting
+} from "./smed.js";
 
 const ROLES = [
   { id: "operador", label: "Operador" },
@@ -76,6 +82,7 @@ export function renderFicha(f, hmiRow, allFichas = []) {
     <div class="nav ficha-nav" data-nav data-no-export="true">
       <button class="btn" id="back" type="button">← Catálogo</button>
       <span class="sp"></span>
+      <button class="btn ghost-line" id="btn-smed" type="button" title="Comparar y ejecutar cambio de formato SMED">Cambio formato (SMED)</button>
       <button class="btn ghost-line" id="clone-sku" type="button" title="Duplicar esta ficha con otro SKU">Clonar</button>
       <button class="btn" id="edit-sku" type="button">Editar</button>
       <button class="btn" id="copy" type="button">Copiar link</button>
@@ -101,6 +108,7 @@ export function renderFicha(f, hmiRow, allFichas = []) {
             <span class="chip plate-chip">MÁQUINA ${esc(f.maquina)}</span>
             <span class="chip out plate-chip-out">${moldesTxt(f)}</span>
             ${f.observaciones ? `<span class="chip plate-chip-obs">${esc(f.observaciones)}</span>` : ""}
+            <button class="active-sku-badge${isActiveSku(f) ? " is-active" : ""}" id="btn-active-sku" type="button" data-no-export="true" aria-pressed="${isActiveSku(f) ? "true" : "false"}">${isActiveSku(f) ? "● EN PRODUCCIÓN" : "Marcar activo en máquina"}</button>
           </div>
         </div>
 
@@ -167,23 +175,34 @@ export function renderFicha(f, hmiRow, allFichas = []) {
 
     const box = $("#role-content");
     if (role === "operador") {
-      box.innerHTML = (esPet ? "" : renderCronoPanel(f)) + renderOperador(f) + renderAvanceTurno(f);
-      if (!esPet) bindCronoPanel(f);
+      box.innerHTML =
+        renderCronoPanel(f) +
+        renderOperador(f) +
+        renderAvanceTurno(f) +
+        renderSafetyAndTroubleshooting(f, esPet);
+      bindCronoPanel(f);
       bindOperador(f);
       bindAvanceTurno(f);
     } else if (role === "mecanico") {
-      box.innerHTML = renderHmiBody(f, hmiRow);
+      box.innerHTML = renderHmiBody(f, hmiRow) + renderSafetyAndTroubleshooting(f, esPet);
       bindHmiInteractions(box);
     } else if (role === "molinero") {
       box.innerHTML = renderMolinero(f);
       bindMolinero(f);
     } else {
       if (esPet) {
-        box.innerHTML = renderOperador(f) + renderHmiBody(f, hmiRow);
+        box.innerHTML =
+          renderOperador(f) +
+          renderHmiBody(f, hmiRow) +
+          renderSafetyAndTroubleshooting(f, esPet);
         bindOperador(f);
         bindHmiInteractions(box);
       } else {
-        box.innerHTML = renderOperador(f) + renderMolinero(f) + renderHmiBody(f, hmiRow);
+        box.innerHTML =
+          renderOperador(f) +
+          renderMolinero(f) +
+          renderHmiBody(f, hmiRow) +
+          renderSafetyAndTroubleshooting(f, esPet);
         bindOperador(f);
         bindMolinero(f);
         bindHmiInteractions(box);
@@ -213,6 +232,24 @@ export function renderFicha(f, hmiRow, allFichas = []) {
       e.preventDefault();
       paintRole(tabs[nextIdx].dataset.role, { focusTab: true });
     }
+  });
+
+  const activeBadge = $("#btn-active-sku");
+  activeBadge?.addEventListener("click", () => {
+    const nextActive = !isActiveSku(f);
+    setActiveSkuForMachine(f.layout, nextActive ? f : null);
+    activeBadge.classList.toggle("is-active", nextActive);
+    activeBadge.setAttribute("aria-pressed", nextActive ? "true" : "false");
+    activeBadge.textContent = nextActive ? "● EN PRODUCCIÓN" : "Marcar activo en máquina";
+    toast(
+      nextActive
+        ? `${f.sku} marcado como activo en ${f.maquina}`
+        : `${f.sku} desmarcado de producción en ${f.maquina}`
+    );
+  });
+
+  $("#btn-smed")?.addEventListener("click", () => {
+    openSmedModal(f, hmiRow, allFichas);
   });
 
   $("#back").addEventListener("click", () => {

@@ -9,15 +9,16 @@ export default {
     "https://docs.google.com/spreadsheets/d/e/2PACX-1vQTehGw7Jj9XknMHf3I0UApujodM4QsUFFNAo6tZ8LuBgdVIcmYOhdI_2mgsC7NAoiLAU7ZK9Jf_1kY/pub?gid=1677897756&single=true&output=csv",
   hasMolinero: false,
   hasCiclo: false,
-  hasCronometro: false,
+  hasCronometro: true,
   sections: [
     {
       id: "time-setting",
       type: "cards",
+      sequence: true,
       jumpLabel: "Tiempos PET",
       tag: "TIME SETTING",
       title: "Tiempos de soplado PET",
-      sub: "Valores en segundos (s)",
+      sub: "Valores en segundos (s) · Secuencia STRETCH → BLOW → EXCR. AIR",
       formTitle: "Tiempos de soplado (PET-1)",
       items: [
         { key: "time_c_mould", label: "C. MOULD", formLabel: "C. MOULD (s)", unit: "s" },
@@ -43,18 +44,20 @@ export default {
       jumpLabel: "Calefacción",
       tag: "PREFORMS HEATER",
       title: "Calefacción de preformas",
-      sub: "Consigna SV (°C) y lectura PV",
+      sub: "Consigna SV (°C) y lectura PV (°C)",
       formTitle: "Calefacción de preformas (A–H, Indicator y Transducer)",
       zones: [
         ...["a", "b", "c", "d", "e", "f", "g", "h"].map((z) => ({
           id: z.toUpperCase(),
           label: `TEMP CONTROL ${z.toUpperCase()}`,
+          onKey: `heater_${z}_on`,
           consignaKey: `heater_${z}_sv`,
           actualKey: `heater_${z}_pv`
         })),
         {
           id: "IND",
           label: "TEMP INDICATOR",
+          onKey: "heater_ind_on",
           consignaKey: "heater_ind_sv",
           actualKey: "heater_ind_pv"
         }
@@ -62,7 +65,7 @@ export default {
       transducer: {
         key: "heater_transducer",
         label: "TRANSDUCER",
-        unit: "valor"
+        unit: "Potencia / señal"
       }
     }
   ]

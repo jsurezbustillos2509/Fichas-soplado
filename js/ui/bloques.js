@@ -382,7 +382,7 @@ export function bloquePerfilTermico(zonas, { chartId = "thermal-chart", decimale
           <span class="tr-zone">${esc(firstInfo.id || `Z${firstInfo.z}`)}</span>
           <span class="tr-pair">SV <b>${esc(fmt(firstInfo.consigna))} °C</b></span>
           <span class="tr-pair">PV <b>${esc(fmt(firstInfo.actual))} °C</b></span>
-          <span class="tr-delta">Δ ${initDiff !== null ? esc((initDiff > 0 ? "+" : "") + String(initDiff).replace(".", ",")) : "—"} °C</span>
+          <span class="tr-delta" title="Diferencia PV menos SV">Δ PV−SV ${initDiff !== null ? esc((initDiff > 0 ? "+" : "") + String(initDiff).replace(".", ",")) : "—"} °C</span>
         </div>
       </div>
       <div class="thermal-svg-wrap">
@@ -415,7 +415,7 @@ export function bindPerfilTermico(root = document) {
         <span class="tr-zone${on === "OFF" ? " is-off" : ""}">${esc(zone)}${on === "OFF" ? " · OFF" : ""}</span>
         <span class="tr-pair">SV <b>${esc(sv)} °C</b></span>
         <span class="tr-pair">PV <b>${esc(pv)} °C</b></span>
-        <span class="tr-delta">Δ ${esc(diff)} °C</span>`;
+        <span class="tr-delta" title="Diferencia PV menos SV">Δ PV−SV ${esc(diff)} °C</span>`;
     };
     cols.forEach((col) => {
       col.addEventListener("mouseenter", () => update(col));
@@ -426,21 +426,37 @@ export function bindPerfilTermico(root = document) {
 }
 
 // 6) Zonas de temperatura + interruptores opcionales
-export function bloqueZonasTemp(zonas, { clase = "", decimales = false, switches = [], extras = [] } = {}) {
+export function bloqueZonasTemp(zonas, { clase = "", decimales = false, switches = [], extras = [], tempTolC = 3 } = {}) {
   const fmt = (v) => (v === null || v === undefined ? "—" : decimales ? n1(v) : num(v));
+  const tol = Number.isFinite(Number(tempTolC)) && Number(tempTolC) >= 0 ? Number(tempTolC) : 3;
   const zHtml = `<div class="zones ${clase}">${zonas
-    .map(
-      (z) => `
+    .map((z) => {
+      const hasBoth = z.consigna !== null && z.consigna !== undefined && z.actual !== null && z.actual !== undefined;
+      let deltaHtml = "";
+      if (hasBoth) {
+        const rawDelta = Number(z.actual) - Number(z.consigna);
+        if (Number.isFinite(rawDelta)) {
+          const absD = Math.abs(rawDelta);
+          const dCls = absD <= tol ? "ok" : absD <= tol + 2 ? "warn" : "bad";
+          const dFixed = decimales ? rawDelta.toFixed(1) : Math.round(rawDelta).toString();
+          const dStr = `${rawDelta > 0 ? "+" : ""}${dFixed.replace(".", ",")}`;
+          deltaHtml = `<span class="zt-delta ${dCls}" title="Δ PV − SV (tolerancia ±${num(tol)} °C)">Δ ${dStr} °C</span>`;
+        }
+      }
+      const subHtml = z.zoneName ? `<div class="zt-sub">${esc(z.zoneName)}</div>` : "";
+      return `
     <div class="zt ${z.on ? "on" : "off"}">
       <div class="zt-top">
-        <div class="zn">Zona ${esc(z.z)}</div>
+        <div class="zn">${esc(z.id || `Zona ${z.z}`)}</div>
         <span class="pill ${z.on ? "ok" : "bad"}">${z.on ? "ON" : "OFF"}</span>
       </div>
+      ${subHtml}
       <div class="zc">${fmt(z.consigna)}</div>
       <div class="zl">CONSIGNA °C</div>
       <div class="za">actual <b>${fmt(z.actual)}</b></div>
-    </div>`
-    )
+      ${deltaHtml}
+    </div>`;
+    })
     .join("")}</div>`;
 
   const swHtml = switches.length
@@ -474,12 +490,93 @@ const tileHtml = (l, v, u = "", pend = "Por registrar") =>
 export const bloqueTarjetas = (items) =>
   `<div class="vfd">${items.map((t) => tileHtml(t.l, t.v, t.u, t.pend)).join("")}</div>`;
 
+// 7b) Diagrama secuencial horizontal para tiempos PET-1 (STRETCH → BLOW → EXCR. AIR)
+function readSeqNum(row, key) {
+  if (!row || !key) return null;
+  const raw = row[key];
+  if (raw === null || raw === undefined || String(raw).trim() === "") return null;
+  const parsed = Number(String(raw).trim().replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function bloqueSecuenciaPet(row = {}, items = []) {
+  const fromItems = new Map();
+  if (Array.isArray(items)) {
+    items.forEach((it) => {
+      if (it && it.key) {
+        const val = it.value !== undefined ? Number(String(it.value).replace(",", ".")) : readSeqNum(row, it.key);
+        fromItems.set(it.key, Number.isFinite(val) ? val : null);
+      }
+    });
+  }
+  const getVal = (key) => (fromItems.has(key) ? fromItems.get(key) : readSeqNum(row, key));
+
+  const phases = [
+    { key: "time_c_mould", label: "C. MOULD", color: "mould" },
+    { key: "time_seal_time", label: "SEAL TIME", color: "seal" },
+    { key: "time_stretch", label: "STRETCH", color: "stretch" },
+    { key: "time_l_blowing", label: "L. BLOWING", color: "blow-l" },
+    { key: "time_r_blowing", label: "R. BLOWING", color: "blow-r" },
+    { key: "time_l_excr_air", label: "L. EXCR. AIR", color: "excr-l" },
+    { key: "time_r_excr_air", label: "R. EXCR. AIR", color: "excr-r" }
+  ].map((p) => ({ ...p, val: getVal(p.key) }));
+
+  const valid = phases.filter((p) => p.val !== null && p.val >= 0);
+  if (!valid.length) return "";
+
+  const maxVal = Math.max(...valid.map((p) => p.val), 0.1);
+  const lb = getVal("time_l_blowing");
+  const rb = getVal("time_r_blowing");
+  const le = getVal("time_l_excr_air");
+  const re = getVal("time_r_excr_air");
+
+  const asymTags = [];
+  if (lb !== null && rb !== null && Math.abs(lb - rb) > 1e-6) {
+    asymTags.push(`Blow Δ ${Math.abs(lb - rb).toFixed(2).replace(".", ",")} s`);
+  }
+  if (le !== null && re !== null && Math.abs(le - re) > 1e-6) {
+    asymTags.push(`Excr. Δ ${Math.abs(le - re).toFixed(2).replace(".", ",")} s`);
+  }
+
+  const rowsHtml = phases
+    .map((p) => {
+      const has = p.val !== null && p.val >= 0;
+      const pct = has && p.val > 0 ? Math.min(100, (p.val / maxVal) * 100) : 0;
+      const valTxt = has ? `${p.val.toFixed(2).replace(".", ",")} s` : "—";
+      return `
+      <div class="pet-seq-row">
+        <span class="pet-seq-lbl">${esc(p.label)}</span>
+        <div class="pet-seq-track">
+          ${has && p.val > 0 ? `<div class="pet-seq-bar is-${esc(p.color)}" style="width:max(4px,${pct.toFixed(1)}%)"></div>` : ""}
+        </div>
+        <span class="pet-seq-val">${valTxt}</span>
+      </div>`;
+    })
+    .join("");
+
+  return `
+    <div class="pet-seq-wrap">
+      <div class="pet-seq-head">
+        <span class="pet-seq-title">Secuencia de soplado · STRETCH → BLOW → EXCR. AIR</span>
+        ${asymTags.length ? `<span class="aguja-asym">Δ L/R · ${esc(asymTags.join(" · "))}</span>` : ""}
+      </div>
+      ${rowsHtml}
+    </div>`;
+}
+
 // 8) Herramientas de Cabezal y Agujas en mm (clases semánticas limpias)
 const fmtMm = (v) => {
   if (v === null || v === undefined || String(v).trim() === "") return null;
   const clean = String(v).trim().replace(/\s*mm$/i, "");
   const parsed = Number(clean.replace(",", "."));
   return Number.isFinite(parsed) ? num(parsed) : esc(clean);
+};
+
+const parseMmNum = (v) => {
+  if (v === null || v === undefined || String(v).trim() === "") return null;
+  const clean = String(v).trim().replace(/\s*mm$/i, "");
+  const parsed = Number(clean.replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
 };
 
 const specCardMm = (label, rawVal, pend = "Por registrar") => {
@@ -504,16 +601,29 @@ const cellMm = (rawVal, pend = "Por registrar") => {
 };
 
 export function bloqueHerramientas({ cabezal = {}, agujas = null, simple = null, pend = "Por registrar" } = {}) {
+  const conoNum = parseMmNum(cabezal.cono);
+  const fundaNum = parseMmNum(cabezal.funda);
+  let gapHtml = "";
+  if (conoNum !== null && fundaNum !== null) {
+    const diff = fundaNum - conoNum;
+    const radial = diff / 2;
+    const f2 = (v) => v.toFixed(2).replace(".", ",");
+    gapHtml = `<div class="tooling-gap${diff < 0 ? " bad" : ""}">Holgura diametral: <b>Δ ${f2(diff)} mm</b> · Luz radial: <b>${f2(radial)} mm</b></div>`;
+  }
+
+  const hasCuello = cabezal.cuello !== undefined && cabezal.cuello !== null;
   const cabezalHtml = `
     <div class="tooling-block">
       <div class="tooling-head">
         <span class="tooling-title">Herramientas del Cabezal</span>
         <span class="tooling-badge">EXTRUSIÓN · MM</span>
       </div>
-      <div class="tooling-grid-2">
+      <div class="${hasCuello ? "tooling-grid-3" : "tooling-grid-2"}">
         ${specCardMm("Cono", cabezal.cono, pend)}
         ${specCardMm("Funda", cabezal.funda, pend)}
+        ${hasCuello ? specCardMm("Cuello", cabezal.cuello, pend) : ""}
       </div>
+      ${gapHtml}
     </div>`;
 
   let agujaHtml = "";
@@ -531,11 +641,31 @@ export function bloqueHerramientas({ cabezal = {}, agujas = null, simple = null,
         </div>
       </div>`;
   } else if (agujas) {
+    const valsEqual = (a, b) => {
+      const an = parseMmNum(a);
+      const bn = parseMmNum(b);
+      if (an !== null && bn !== null) return Math.abs(an - bn) < 1e-6;
+      const as = String(a ?? "").trim().toLowerCase();
+      const bs = String(b ?? "").trim().toLowerCase();
+      if (!as || !bs) return true;
+      return as === bs;
+    };
+    const asymParts = [];
+    if (!valsEqual(agujas.L?.casquillo, agujas.R?.casquillo)) asymParts.push("Casquillo");
+    if (!valsEqual(agujas.L?.cuchilla, agujas.R?.cuchilla)) asymParts.push("Cuchilla");
+    if (!valsEqual(agujas.L?.cuello, agujas.R?.cuello)) asymParts.push("Cuello");
+    const asymHtml = asymParts.length
+      ? `<span class="aguja-asym">Δ L/R · ${esc(asymParts.join(", "))}</span>`
+      : "";
+
     agujaHtml = `
       <div class="tooling-block">
         <div class="tooling-head">
           <span class="tooling-title">Herramientas de las Agujas</span>
-          <span class="tooling-badge">MOLDES L / R · MM</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            ${asymHtml}
+            <span class="tooling-badge">MOLDES L / R · MM</span>
+          </div>
         </div>
         <div class="tools">
           <span></span><span class="hh">Casquillo</span><span class="hh">Cuchilla</span><span class="hh">Altura cuello</span>

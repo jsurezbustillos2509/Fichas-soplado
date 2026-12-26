@@ -13,6 +13,7 @@ import {
   bloqueZonasTemp,
   bloquePerfilTermico,
   bloqueTarjetas,
+  bloqueSecuenciaPet,
   bloqueHerramientas,
   bindPerfilTermico
 } from "../ui/bloques.js";
@@ -22,6 +23,41 @@ function readVal(row, key, fallbackKey) {
   if (row[key] !== undefined && row[key] !== "") return row[key];
   if (fallbackKey && row[fallbackKey] !== undefined && row[fallbackKey] !== "") return row[fallbackKey];
   return null;
+}
+
+function hasSectionData(sec, row) {
+  if (!row) return false;
+  const filled = (key, fb) => strOrNull(readVal(row, key, fb)) !== null;
+  if (sec.type === "temps" || sec.type === "temps-pet") {
+    const anyZone = (sec.zones || []).some(
+      (z) => filled(z.consignaKey) || filled(z.actualKey) || (z.onKey && filled(z.onKey))
+    );
+    const anySwitch = (sec.switches || []).some((sw) => filled(sw.key));
+    const anyExtra = (sec.extras || []).some((ex) => filled(ex.consignaKey || ex.key) || (ex.actualKey && filled(ex.actualKey)));
+    const anyRef = (sec.headerRefs || []).some((ref) => filled(ref.key));
+    const hasTrans = sec.transducer ? filled(sec.transducer.key) : false;
+    return anyZone || anySwitch || anyExtra || anyRef || hasTrans;
+  }
+  if (sec.type === "bars-single" || sec.type === "cards") {
+    return (sec.items || []).some((it) => filled(it.key));
+  }
+  if (sec.type === "bars-double") {
+    return (sec.items || []).some((it) => filled(it.l) || filled(it.r));
+  }
+  if (sec.type === "table-lr") {
+    return [...(sec.left || []), ...(sec.right || [])].some(
+      (r) => filled(r.l, r.lFallback) || (r.r && filled(r.r, r.rFallback))
+    );
+  }
+  if (sec.type === "tooling") {
+    const c = sec.cabezal || {};
+    const anyCab = filled(c.cono) || filled(c.funda) || (c.cuello && filled(c.cuello));
+    const anyAg = sec.agujasLR
+      ? ["L", "R"].some((side) => Object.values(sec.agujasLR[side] || {}).some((k) => filled(k)))
+      : false;
+    return anyCab || anyAg;
+  }
+  return true;
 }
 
 function safeUnitFactor(f) {
@@ -35,6 +71,7 @@ function renderSection(sec, f, row) {
   const unidadConfirmada = f.unidad?.confirmada === true;
   const fichaSafe = { ...f, unidad: { ...(f.unidad || {}), factor } };
   const hasCiclo = f.ciclo !== null && f.ciclo > 0;
+  const tempTolC = f.tolerancias?.tempTolC ?? 3;
 
   if (sec.type === "bars-single") {
     const items = sec.items.map((it) => [it.label, numOrNull(readVal(row, it.key))]);
@@ -90,14 +127,18 @@ function renderSection(sec, f, row) {
   }
 
   if (sec.type === "temps") {
-    const zonas = sec.zones.map((z) => ({
-      id: z.id,
-      label: z.label,
-      z: z.id.replace(/^Z/i, ""),
-      on: z.onKey ? toBool(readVal(row, z.onKey)) : true,
-      consigna: numOrNull(readVal(row, z.consignaKey)),
-      actual: numOrNull(readVal(row, z.actualKey))
-    }));
+    const zonas = sec.zones.map((z) => {
+      const rawOn = z.onKey ? readVal(row, z.onKey) : null;
+      return {
+        id: z.id,
+        label: z.label,
+        zoneName: z.zoneName || "",
+        z: z.id.replace(/^Z/i, ""),
+        on: rawOn !== null ? toBool(rawOn) : true,
+        consigna: numOrNull(readVal(row, z.consignaKey)),
+        actual: numOrNull(readVal(row, z.actualKey))
+      };
+    });
     const switches = (sec.switches || []).map((sw) => [sw.label, toBool(readVal(row, sw.key))]);
     const extras = (sec.extras || []).map((ex) => {
       if (ex.consignaKey) {
@@ -115,18 +156,28 @@ function renderSection(sec, f, row) {
       .join(" · ");
     const sub = refParts || sec.sub || "";
     const chartHtml = bloquePerfilTermico(zonas, { chartId: `chart-${sec.id}`, decimales: sec.decimales });
-    const gridHtml = bloqueZonasTemp(zonas, { clase: sec.clase || "", decimales: sec.decimales, switches, extras });
+    const gridHtml = bloqueZonasTemp(zonas, {
+      clase: sec.clase || "",
+      decimales: sec.decimales,
+      switches,
+      extras,
+      tempTolC
+    });
     return headerWrap(`${secH(sec.tag, sec.title, sub)}${chartHtml}${gridHtml}`);
   }
 
   if (sec.type === "temps-pet") {
-    const zonas = sec.zones.map((z) => ({
-      id: z.id,
-      label: z.label,
-      on: true,
-      consigna: numOrNull(readVal(row, z.consignaKey)),
-      actual: numOrNull(readVal(row, z.actualKey))
-    }));
+    const zonas = sec.zones.map((z) => {
+      const rawOn = z.onKey ? readVal(row, z.onKey) : null;
+      return {
+        id: z.id,
+        label: z.label,
+        zoneName: z.zoneName || "",
+        on: rawOn !== null ? toBool(rawOn) : true,
+        consigna: numOrNull(readVal(row, z.consignaKey)),
+        actual: numOrNull(readVal(row, z.actualKey))
+      };
+    });
     const chartHtml = bloquePerfilTermico(zonas, {
       chartId: `chart-${sec.id}`,
       decimales: false,
@@ -135,13 +186,14 @@ function renderSection(sec, f, row) {
     });
     const cards = zonas.map((z) => {
       const pvTxt = z.actual !== null ? `${num(z.actual)} °C` : "—";
-      return { l: `${z.label} · PV: ${pvTxt}`, v: z.consigna, u: "°C (SV)" };
+      const onTxt = z.on === false ? " · OFF" : "";
+      return { l: `${z.label}${onTxt} · PV: ${pvTxt}`, v: z.consigna, u: "°C (SV)" };
     });
     if (sec.transducer) {
       cards.push({
         l: sec.transducer.label,
         v: numOrNull(readVal(row, sec.transducer.key)),
-        u: sec.transducer.unit || "valor"
+        u: sec.transducer.unit || "Potencia / señal"
       });
     }
     return headerWrap(
@@ -150,6 +202,7 @@ function renderSection(sec, f, row) {
   }
 
   if (sec.type === "cards") {
+    const seqHtml = sec.sequence ? bloqueSecuenciaPet(row, sec.items) : "";
     const items = sec.items
       .filter((it) => !it.hideIfEmpty || numOrNull(readVal(row, it.key)) !== null)
       .map((it) => ({ l: it.label, v: numOrNull(readVal(row, it.key)), u: it.unit || "" }));
@@ -166,12 +219,16 @@ function renderSection(sec, f, row) {
         extraNote += `<p class="note">${esc(sec.noteField.label || "Nota")}: <b>${esc(notaTxt)}</b></p>`;
       }
     }
-    return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${bloqueTarjetas(items)}${extraNote}`);
+    return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${seqHtml}${bloqueTarjetas(items)}${extraNote}`);
   }
 
   if (sec.type === "tooling") {
     const cabezal = sec.cabezal
-      ? { cono: numOrNull(readVal(row, sec.cabezal.cono)), funda: numOrNull(readVal(row, sec.cabezal.funda)) }
+      ? {
+          cono: numOrNull(readVal(row, sec.cabezal.cono)),
+          funda: numOrNull(readVal(row, sec.cabezal.funda)),
+          ...(sec.cabezal.cuello ? { cuello: readVal(row, sec.cabezal.cuello) } : {})
+        }
       : {};
     const agujas = sec.agujasLR
       ? {
@@ -188,28 +245,7 @@ function renderSection(sec, f, row) {
         }
       : null;
 
-    let cuelloExtraHtml = "";
-    if (sec.cabezal?.cuello) {
-      const cuelloRaw = readVal(row, sec.cabezal.cuello);
-      const cuelloNum = numOrNull(cuelloRaw);
-      const cuelloStr = strOrNull(cuelloRaw);
-      const cuelloVal = cuelloNum !== null ? num(cuelloNum) : cuelloStr ? esc(cuelloStr) : null;
-      cuelloExtraHtml = `
-        <div class="tooling-block" style="margin-top:10px">
-          <div class="tooling-head">
-            <span class="tooling-title">Cuello del Cabezal</span>
-            <span class="tooling-badge">CABEZAL · MM</span>
-          </div>
-          <div class="spec-mm${cuelloVal !== null ? " ok" : " pend"}">
-            <span class="spec-mm-lbl">Cuello</span>
-            ${cuelloVal !== null
-              ? `<div class="spec-mm-val">${cuelloVal}<small>mm</small></div>`
-              : `<div class="spec-mm-pend">Por registrar</div>`}
-          </div>
-        </div>`;
-    }
-
-    return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${bloqueHerramientas({ cabezal, agujas, pend: "Por registrar" })}${cuelloExtraHtml}`);
+    return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${bloqueHerramientas({ cabezal, agujas, pend: "Por registrar" })}`);
   }
 
   return "";
@@ -240,14 +276,16 @@ export function renderHmiBody(ficha, hmiRow) {
       </div>`;
   }
 
-  const jumpBar = machine.sections.length > 1
+  const visibleSections = machine.sections.filter((sec) => !sec.optional || hasSectionData(sec, hmiRow));
+
+  const jumpBar = visibleSections.length > 1
     ? `<nav class="hmi-jump" data-no-export="true" aria-label="Saltar a sección HMI">
         <span class="hmi-jump-lbl">Ir a:</span>
-        ${machine.sections.map((s) => `<button class="jump-chip" type="button" data-jump="hmi-sec-${esc(s.id)}">${esc(s.jumpLabel || s.tag)}</button>`).join("")}
+        ${visibleSections.map((s) => `<button class="jump-chip" type="button" data-jump="hmi-sec-${esc(s.id)}">${esc(s.jumpLabel || s.tag)}</button>`).join("")}
       </nav>`
     : "";
 
-  return jumpBar + machine.sections.map((sec) => renderSection(sec, ficha, hmiRow)).join("");
+  return jumpBar + visibleSections.map((sec) => renderSection(sec, ficha, hmiRow)).join("");
 }
 
 export function bindHmiInteractions(root = document) {

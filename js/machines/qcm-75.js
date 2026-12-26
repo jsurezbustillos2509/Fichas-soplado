@@ -38,7 +38,7 @@ export default {
       jumpLabel: "Retardos",
       tag: "PANTALLA TIME 2",
       title: "Retardos",
-      sub: "L = izquierda · R = derecha",
+      sub: "Valores HMI (0,1 s) · L = izquierda · R = derecha",
       formTitle: "Retardos L / R",
       left: [
         { label: "Station up delay", l: "time2_Station_up_delay_L", r: "time2_Station_up_delay_R" },
@@ -46,7 +46,7 @@ export default {
         { label: "Cutter delay", l: "time2_Cutter_delay_L", r: "time2_Cutter_delay_R" },
         { label: "Station down delay", l: "time2_Station_down_delay_L", r: "time2_Station_down_delay_R" },
         { label: "Head lift delay", l: "time2_Head_lift_delay_L", r: "time2_Head_lift_delay_R" },
-        { label: "Deflash delay", l: "time2_Deflash_delay" }
+        { label: "Deflash delay (Único L+R)", l: "time2_Deflash_delay" }
       ],
       right: [
         { label: "Pin down delay", l: "time2_Pin_down_delay_L", r: "time2_Pin_down_delay_R" },
@@ -69,7 +69,7 @@ export default {
       jumpLabel: "PQ Valve",
       tag: "PANTALLAS PQ VALVE 1 Y 2",
       title: "Presión y caudal",
-      sub: "P = presión · Q = caudal",
+      sub: "P = presión (%) · Q = caudal (%)",
       formTitle: "Presión y caudal (PQ Valve 1 y 2)",
       pq1Left: [
         { label: "M. close fast", l: "pq1_M_close_fast_L", r: "pq1_M_close_fast_R" },
@@ -97,16 +97,29 @@ export default {
       jumpLabel: "Temperaturas",
       tag: "PANTALLA TEMP SETTING",
       title: "Zonas de temperatura",
+      sub: "Consigna SV (°C) y lectura PV (°C)",
       formTitle: "Zonas de temperatura (1 a 10)",
       clase: "z10",
       decimales: false,
       headerRefs: [
-        { key: "temp_up", label: "UP", formLabel: "Temp UP" },
-        { key: "temp_down", label: "DOWN", formLabel: "Temp DOWN" }
+        { key: "temp_up", label: "Rampa subida (°C)", formLabel: "Rampa subida (°C)" },
+        { key: "temp_down", label: "Rampa bajada (°C)", formLabel: "Rampa bajada (°C)" }
       ],
-      zones: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({
+      zones: [
+        { n: 1, zoneName: "Tolva / Alimentación" },
+        { n: 2, zoneName: "Barril 1" },
+        { n: 3, zoneName: "Barril 2" },
+        { n: 4, zoneName: "Barril 3" },
+        { n: 5, zoneName: "Barril 4" },
+        { n: 6, zoneName: "Cuello / Adaptador" },
+        { n: 7, zoneName: "Cabezal 1" },
+        { n: 8, zoneName: "Cabezal 2" },
+        { n: 9, zoneName: "Boquilla 1" },
+        { n: 10, zoneName: "Boquilla 2" }
+      ].map(({ n, zoneName }) => ({
         id: `Z${n}`,
         label: `Zona ${n}`,
+        zoneName,
         onKey: `temp_z${n}_on`,
         consignaKey: `temp_z${n}_consigna`,
         actualKey: `temp_z${n}_actual`

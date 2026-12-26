@@ -393,6 +393,14 @@ function mapRecetaRow(r) {
         minKg: numOrNull(r.molido_min_kg),
         maxKg: numOrNull(r.molido_max_kg)
       }
+    },
+    tolerancias: {
+      pesoMinG: numOrNull(r.peso_min_g),
+      pesoMaxG: numOrNull(r.peso_max_g),
+      pesoBrutoG: numOrNull(r.peso_bruto_g),
+      tempTolC: numOrNull(r.temp_tol_c) ?? 3,
+      variadorAMin: numOrNull(r.variador_a_min),
+      variadorAMax: numOrNull(r.variador_a_max)
     }
   };
 }
