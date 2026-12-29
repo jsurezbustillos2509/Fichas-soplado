@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  check-and-test:
+    name: Syntax check & native tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JS syntax (node --check)
+        run: |
+          set -euo pipefail
+          find sw.js js tests -type f \( -name '*.js' -o -name '*.mjs' \) -not -path 'js/vendor/*' | sort | while read -r file; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+          tmp_gs="$(mktemp --suffix=.js)"
+          trap 'rm -f "$tmp_gs"' EXIT
+          cp apps-script/Code.gs "$tmp_gs"
+          echo "Checking apps-script/Code.gs"
+          node --check "$tmp_gs"
+
+      - name: Run native Node tests
+        run: node --test tests/*.test.mjs

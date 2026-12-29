@@ -103,15 +103,16 @@ export function getMachineSvg(catId) {
 }
 
 export function renderCategorias(fichas) {
-  const totalSkus = fichas.length;
-  const completas = fichas.filter((f) => !isFichaIncompleta(f)).length;
-  const conFoto = fichas.filter((f) => Boolean(f.foto)).length;
+  const activeFichas = fichas.filter((f) => f.activo !== false);
+  const totalSkus = activeFichas.length;
+  const completas = activeFichas.filter((f) => !isFichaIncompleta(f)).length;
+  const conFoto = activeFichas.filter((f) => Boolean(f.foto)).length;
   const pctCompletas = totalSkus ? Math.round((completas / totalSkus) * 100) : 0;
   const activeMachines = MACHINES.length;
 
   const recentIds = getRecentIds();
   const recentFichas = recentIds
-    .map((id) => fichas.find((f) => f.id === id))
+    .map((id) => activeFichas.find((f) => f.id === id))
     .filter(Boolean);
 
   const recentsHtml = recentFichas.length
@@ -140,7 +141,7 @@ export function renderCategorias(fichas) {
     : "";
 
   const cardsHtml = CATEGORIAS.map((cat, idx) => {
-    const catList = fichas.filter((f) => cat.layouts.includes(f.layout));
+    const catList = activeFichas.filter((f) => cat.layouts.includes(f.layout));
     const count = catList.length;
     const catDone = catList.filter((f) => !isFichaIncompleta(f)).length;
     const catPct = count ? Math.round((catDone / count) * 100) : 0;
@@ -175,6 +176,38 @@ export function renderCategorias(fichas) {
         </div>
       </a>`;
   }).join("");
+
+  const supCardHtml = `
+    <a class="cat-card" href="#supervisor" style="--cat-bg:#0F172A;margin-top:16px;--d:${CATEGORIAS.length * 65}ms">
+      <div class="cat-stage">
+        <div class="cat-stage-badge"><span class="live-dot"></span>SUPERVISIÓN</div>
+        <svg viewBox="0 0 260 150" fill="none" aria-hidden="true">
+          <path d="M55 112 A75 75 0 0 1 205 112" stroke="#334155" stroke-width="14" stroke-linecap="round"/>
+          <path d="M55 112 A75 75 0 0 1 112 40" stroke="#EF4444" stroke-width="14" stroke-linecap="round"/>
+          <path d="M112 40 A75 75 0 0 1 168 48" stroke="#F59E0B" stroke-width="14" stroke-linecap="round"/>
+          <path d="M168 48 A75 75 0 0 1 205 112" stroke="#10B981" stroke-width="14" stroke-linecap="round"/>
+          <line x1="130" y1="112" x2="176" y2="68" stroke="#FACC15" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="130" cy="112" r="9" fill="#FACC15" stroke="#0B111A" stroke-width="2"/>
+          <rect x="86" y="124" width="88" height="16" rx="3" fill="#1E293B" stroke="#475569" stroke-width="1"/>
+          <text x="130" y="135" fill="#F8FAFC" font-size="9" font-weight="700" text-anchor="middle" font-family="monospace">OEE · PAROS</text>
+        </svg>
+      </div>
+      <div class="cat-foot">
+        <div class="cat-info">
+          <div class="cat-title-row">
+            <h2>Tablero Supervisor · OEE, Paros y Mermas</h2>
+            <span class="cat-count">En vivo</span>
+          </div>
+          <p class="cat-sub">Disponibilidad, rendimiento, calidad, Pareto de paros, mermas e historial de turnos con sincronización a Sheets.</p>
+          <div class="cat-machines">
+            <span class="chip-mini">OEE Global</span>
+            <span class="chip-mini">Pareto Paros</span>
+            <span class="chip-mini">Mermas</span>
+          </div>
+        </div>
+        <span class="cat-arrow" aria-hidden="true">→</span>
+      </div>
+    </a>`;
 
   $("#app").innerHTML = `
     <section class="hero-plate">
@@ -221,6 +254,7 @@ export function renderCategorias(fichas) {
       <div class="cat-grid">
         ${cardsHtml}
       </div>
+      ${supCardHtml}
     </section>
 
     <footer class="app-foot">FICHAS DE PROCESO · SOPLADO INDUSTRIAL · ARQUITECTURA ESCALABLE V2</footer>`;

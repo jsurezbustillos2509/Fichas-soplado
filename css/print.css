@@ -1,0 +1,420 @@
+/* ============================================================================
+   Capa 5/5: Exportación PNG (.export-stage / html-to-image) e Impresión A4 ISO 9001.
+   Al ser la última capa declarada, gana siempre sobre tokens/base/components/views.
+   ============================================================================ */
+
+@layer print {
+  /* 12) EXPORTACIÓN PNG (CLON OFFSCREEN 960px TEMA CLARO) */
+  .export-stage,
+  [data-exporting="true"] {
+    --bg: #E8EDF2;
+    --panel: #FFFFFF;
+    --panel-2: #F4F7FA;
+    --panel-3: #EBF0F5;
+    --ink: #0F172A;
+    --ink-soft: #334155;
+    --steel: #475569;
+    --line: #CBD5E1;
+    --line-strong: #94A3B8;
+    --edge: #0F172A;
+    --amber: #EAB308;
+    --amber-deep: #B45309;
+    --on-amber: #0F172A;
+    --amber-soft: #FEF9C3;
+    --ok: #15803D;
+    --ok-soft: #DCFCE7;
+    --on-ok: #FFFFFF;
+    --warn: #B45309;
+    --warn-soft: #FEF3C7;
+    --alert: #DC2626;
+    --alert-soft: #FEE2E2;
+    --on-alert: #FFFFFF;
+    --thermal: #EA580C;
+    --thermal-2: #0284C7;
+    --plate-bg: #0F172A;
+    --plate-bg-2: #162134;
+    --plate-fg: #F8FAFC;
+    --plate-mute: #94A3B8;
+    --lcd-bg: #070C14;
+    --lcd-edge: #243247;
+    --photo-bg: #FFFFFF;
+    --qr-bg: #FFFFFF;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.04);
+    --shadow-md: 0 8px 24px -8px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
+    --shadow-lg: 0 20px 44px -16px rgba(15, 23, 42, 0.28);
+    color-scheme: light;
+    color: var(--ink);
+    background: var(--panel);
+  }
+
+  .export-stage {
+    position: fixed;
+    left: -10000px;
+    top: 0;
+    width: 960px;
+    max-width: 960px;
+    min-width: 960px;
+    padding: 0;
+    margin: 0;
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  .export-stage .sheet,
+  [data-exporting="true"].sheet {
+    width: 960px;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .export-stage *,
+  .export-stage *::before,
+  .export-stage *::after,
+  [data-exporting="true"] *,
+  [data-exporting="true"] *::before,
+  [data-exporting="true"] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .export-stage [data-no-export="true"],
+  .export-stage .calc-controls,
+  .export-stage #mol-slider,
+  .export-stage .zoom-badge,
+  [data-exporting="true"] [data-no-export="true"],
+  [data-exporting="true"] .calc-controls,
+  [data-exporting="true"] #mol-slider,
+  [data-exporting="true"] .zoom-badge {
+    display: none !important;
+  }
+
+  .export-stage .role-bar,
+  [data-exporting="true"] .role-bar {
+    position: static !important;
+    box-shadow: none !important;
+  }
+
+  .export-stage .pill.bad,
+  [data-exporting="true"] .pill.bad {
+    color: #B91C1C;
+  }
+
+  .export-stage .vl2 .r i,
+  [data-exporting="true"] .vl2 .r i {
+    color: var(--on-amber);
+  }
+
+  .export-stage .seg-mp1,
+  [data-exporting="true"] .seg-mp1 {
+    background: #0F172A;
+  }
+
+  .export-stage .stats,
+  [data-exporting="true"] .stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+  }
+
+  .export-stage .stat,
+  [data-exporting="true"] .stat {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 4px !important;
+  }
+
+  .export-stage .stat .l,
+  .export-stage .stat .h,
+  [data-exporting="true"] .stat .l,
+  [data-exporting="true"] .stat .h {
+    line-height: 1.3 !important;
+    margin: 0 !important;
+  }
+
+  .export-stage .tooling-grid,
+  [data-exporting="true"] .tooling-grid {
+    grid-template-columns: 1fr !important;
+    gap: 14px !important;
+  }
+
+  .export-stage .tooling-head,
+  [data-exporting="true"] .tooling-head {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    line-height: 1.3 !important;
+  }
+
+  .export-stage .sec-h,
+  [data-exporting="true"] .sec-h {
+    margin-bottom: 16px !important;
+    padding-bottom: 10px !important;
+    align-items: baseline !important;
+  }
+
+  .export-stage .sec-h h2,
+  [data-exporting="true"] .sec-h h2 {
+    font-size: 20px !important;
+    line-height: 1.25 !important;
+  }
+
+  /* 13) IMPRESIÓN A4 ISO 9001 (AHORRO DE TÓNER >70 %) */
+  @media print {
+    @page {
+      size: A4 portrait;
+      margin: 12mm;
+    }
+
+    :root,
+    :root[data-theme="dark"] {
+      --bg: #FFFFFF;
+      --panel: #FFFFFF;
+      --panel-2: #FFFFFF;
+      --panel-3: #F8FAFC;
+      --ink: #111827;
+      --ink-soft: #1F2937;
+      --steel: #4B5563;
+      --line: #CBD5E1;
+      --line-strong: #94A3B8;
+      --edge: #94A3B8;
+      --plate-bg: #FFFFFF;
+      --plate-bg-2: #FFFFFF;
+      --plate-fg: #111827;
+      --plate-mute: #4B5563;
+      --lcd-bg: #F8FAFC;
+      --lcd-edge: #94A3B8;
+      --photo-bg: #FFFFFF;
+      --qr-bg: #FFFFFF;
+      color-scheme: light;
+    }
+
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+      box-shadow: none !important;
+      text-shadow: none !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    html, body {
+      background: #FFFFFF !important;
+      color: #111827 !important;
+      font-size: 11pt;
+      line-height: 1.35;
+      margin: 0;
+      padding: 0;
+    }
+
+    .topbar,
+    .hazard-stripe,
+    .role-bar,
+    .ficha-nav,
+    .btn,
+    .pill-btn,
+    .av-box,
+    .avance-acc,
+    .crono-trigger,
+    .crono-strip,
+    .crono-mode-bar,
+    .turno-bar,
+    .smed-timer-bar,
+    .mol-prep-box,
+    .active-sku-badge,
+    .calc-controls,
+    #mol-slider,
+    #ov,
+    #ovbox,
+    #cmd-ov,
+    #lb-ov,
+    .zoom-badge,
+    .nav-sup-btn,
+    .catalog-load-more,
+    .sup-form-row,
+    .btn-danger-outline,
+    .sku-sec-nav,
+    .no-print,
+    [data-no-export="true"] {
+      display: none !important;
+    }
+
+    .wrap, main {
+      max-width: 100% !important;
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+
+    .sheet {
+      margin: 0 !important;
+      border: 1px solid #94A3B8 !important;
+      border-radius: 0 !important;
+      background: #FFFFFF !important;
+      overflow: visible !important;
+    }
+
+    /* Encabezado de control documental ISO 9001 */
+    .sheet::before {
+      content: "SISTEMA DE GESTIÓN DE CALIDAD · ISO 9001 · FICHA TÉCNICA DE PROCESO DE SOPLADO · COPIA CONTROLADA";
+      display: block;
+      padding: 6px 12px;
+      border-bottom: 1.5px solid #94A3B8;
+      background: #F8FAFC;
+      color: #374151;
+      font-family: var(--font-data);
+      font-size: 8pt;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-align: center;
+    }
+
+    /* Cabecera de ficha sin bloques negros sólidos (ahorro de tóner) */
+    .plate {
+      background: #FFFFFF !important;
+      color: #111827 !important;
+      border-bottom: 1.5px solid #94A3B8 !important;
+      padding: 12px 14px !important;
+      grid-template-columns: auto minmax(0, 1fr) auto !important;
+      grid-template-areas: "foto info lcd" !important;
+      gap: 14px !important;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .foto {
+      background: #FFFFFF !important;
+      border: 1px solid #CBD5E1 !important;
+      width: 96px !important;
+      min-height: 104px !important;
+    }
+
+    .kicker,
+    .lcd small,
+    .lcd .u,
+    .desc-big {
+      color: #374151 !important;
+    }
+
+    .role-badge {
+      color: #111827 !important;
+    }
+
+    .sku-big {
+      color: #111827 !important;
+      font-size: 28pt !important;
+    }
+
+    .plate-chip,
+    .plate-chip-out,
+    .plate-chip-obs {
+      background: #F8FAFC !important;
+      color: #111827 !important;
+      border: 1px solid #94A3B8 !important;
+    }
+
+    .lcd {
+      background: #F8FAFC !important;
+      border: 1px solid #94A3B8 !important;
+      min-width: 96px !important;
+      padding: 8px 10px !important;
+    }
+
+    .lcd .dig {
+      color: #111827 !important;
+      font-size: 20pt !important;
+    }
+
+    .sec {
+      padding: 12px 14px !important;
+    }
+
+    .sec-h {
+      margin: 14px 0 8px !important;
+      padding-bottom: 4px !important;
+      border-bottom: 1px solid #94A3B8 !important;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    .sec-h .tag {
+      background: #F8FAFC !important;
+      color: #111827 !important;
+      border: 1px solid #94A3B8 !important;
+    }
+
+    .phead,
+    .tr-head {
+      background: #F1F5F9 !important;
+      color: #111827 !important;
+      border-bottom: 1px solid #94A3B8 !important;
+    }
+
+    .tr-delta {
+      color: #374151 !important;
+    }
+
+    .ptab,
+    .kpi,
+    .zone,
+    .mix-card,
+    .andon,
+    .card,
+    .oee-card,
+    .sup-panel,
+    .pareto-row,
+    .sup-log-item,
+    .brow,
+    .tools,
+    .tooling-grid-2,
+    .tooling-grid-3,
+    .sws,
+    .zones,
+    .kpis,
+    .cols,
+    .foot,
+    .qr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .sup-hero,
+    .ptab,
+    .kpi,
+    .zone,
+    .mix-card,
+    .andon,
+    .card,
+    .oee-card,
+    .sup-panel {
+      background: #FFFFFF !important;
+      border: 1px solid #CBD5E1 !important;
+      color: #111827 !important;
+    }
+
+    .track {
+      background: #F1F5F9 !important;
+      border: 1px solid #CBD5E1 !important;
+    }
+
+    .legend,
+    .foot {
+      background: #FFFFFF !important;
+      border-top: 1px solid #94A3B8 !important;
+      color: #374151 !important;
+      padding: 10px 14px !important;
+    }
+
+    .qr {
+      border: 1px solid #94A3B8 !important;
+      background: #FFFFFF !important;
+    }
+
+    .app-foot {
+      margin-top: 8px !important;
+      padding: 6px 0 !important;
+      border-top: 1px solid #CBD5E1 !important;
+      background: #FFFFFF !important;
+      color: #4B5563 !important;
+      font-size: 8.5pt !important;
+    }
+  }
+}

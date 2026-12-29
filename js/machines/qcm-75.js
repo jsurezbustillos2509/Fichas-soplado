@@ -10,6 +10,19 @@ export default {
   hasMolinero: true,
   hasCiclo: true,
   hasCronometro: true,
+  capabilities: {
+    processType: "pead",
+    processLabel: "Soplado PEAD",
+    hasMolinero: true,
+    hasCiclo: true,
+    hasCronometro: true,
+    calcMode: "ciclo",
+    packUnit: "bolsas",
+    shiftHours: 7.2,
+    cycleTolerance: { warnPct: 2, badPct: 4, fastWarnPct: -3, fastBadPct: -6 },
+    requiredFields: ["maquina", "desc", "ciclo", "moldes", "cavidades", "pesoG", "envasesPorBolsa", "foto", "mp1"],
+    stations: 2
+  },
   sections: [
     {
       id: "time1",

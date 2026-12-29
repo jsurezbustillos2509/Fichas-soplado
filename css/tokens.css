@@ -1,0 +1,122 @@
+/* ============================================================================
+   FICHAS DE PROCESO · PRECISIÓN INDUSTRIAL MODERNA (V4)
+   Capa 1/5: Tokens de diseño, tema Claro / Oscuro / Automático sin duplicación.
+   Orden de capas: tokens < base < components < views < print
+   ============================================================================ */
+
+@layer tokens, base, components, views, print;
+
+@layer tokens {
+  :root {
+    --bg: #E8EDF2;
+    --panel: #FFFFFF;
+    --panel-2: #F4F7FA;
+    --panel-3: #EBF0F5;
+    --ink: #0F172A;
+    --ink-soft: #334155;
+    --steel: #475569;
+    --line: #CBD5E1;
+    --line-strong: #94A3B8;
+    --edge: #0F172A;
+
+    --amber: #EAB308;
+    --amber-deep: #B45309;
+    --on-amber: #0F172A;
+    --amber-soft: #FEF9C3;
+
+    --ok: #15803D;
+    --ok-soft: #DCFCE7;
+    --on-ok: #FFFFFF;
+
+    --warn: #B45309;
+    --warn-soft: #FEF3C7;
+
+    --alert: #DC2626;
+    --alert-soft: #FEE2E2;
+    --on-alert: #FFFFFF;
+
+    --thermal: #EA580C;
+    --thermal-2: #0284C7;
+
+    --plate-bg: #0F172A;
+    --plate-bg-2: #162134;
+    --plate-fg: #F8FAFC;
+    --plate-mute: #94A3B8;
+    --lcd-bg: #070C14;
+    --lcd-edge: #243247;
+
+    --photo-bg: #FFFFFF;
+    --qr-bg: #FFFFFF;
+
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.04);
+    --shadow-md: 0 8px 24px -8px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
+    --shadow-lg: 0 20px 44px -16px rgba(15, 23, 42, 0.28);
+
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 14px;
+
+    --font-display: 'Barlow Condensed', 'Arial Narrow', Arial, sans-serif;
+    --font-body: 'Barlow', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+    --font-data: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+    color-scheme: light;
+  }
+
+  /* Tema oscuro unificado (manual y automático) usando color-scheme + light-dark().
+     En navegadores antiguos sin light-dark() se mantienen los valores claros base. */
+  @supports (color: light-dark(#fff, #000)) {
+    :root {
+      --bg: light-dark(#E8EDF2, #0B1017);
+      --panel: light-dark(#FFFFFF, #131A24);
+      --panel-2: light-dark(#F4F7FA, #1A2332);
+      --panel-3: light-dark(#EBF0F5, #202B3D);
+      --ink: light-dark(#0F172A, #F1F5F9);
+      --ink-soft: light-dark(#334155, #CBD5E1);
+      --steel: light-dark(#475569, #94A3B8);
+      --line: light-dark(#CBD5E1, #263345);
+      --line-strong: light-dark(#94A3B8, #3B4C63);
+      --edge: light-dark(#0F172A, #475569);
+
+      --amber: light-dark(#EAB308, #FACC15);
+      --amber-deep: light-dark(#B45309, #EAB308);
+      --on-amber: light-dark(#0F172A, #0B1017);
+      --amber-soft: light-dark(#FEF9C3, #2D260A);
+
+      --ok: light-dark(#15803D, #34D399);
+      --ok-soft: light-dark(#DCFCE7, #0C2A20);
+      --on-ok: light-dark(#FFFFFF, #052E1E);
+
+      --warn: light-dark(#B45309, #FBBF24);
+      --warn-soft: light-dark(#FEF3C7, #2E2106);
+
+      --alert: light-dark(#DC2626, #FB7185);
+      --alert-soft: light-dark(#FEE2E2, #311018);
+      --on-alert: light-dark(#FFFFFF, #0B1017);
+
+      --thermal: light-dark(#EA580C, #FB923C);
+      --thermal-2: light-dark(#0284C7, #38BDF8);
+
+      --plate-bg: light-dark(#0F172A, #0E1520);
+      --plate-bg-2: light-dark(#162134, #162235);
+      --lcd-bg: light-dark(#070C14, #05090F);
+      --lcd-edge: light-dark(#243247, #26364D);
+
+      --photo-bg: light-dark(#FFFFFF, #1A2332);
+
+      --shadow-sm: 0 1px 2px light-dark(rgba(15, 23, 42, 0.06), rgba(0, 0, 0, 0.35)), 0 1px 1px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0));
+      --shadow-md: 0 8px 24px -8px light-dark(rgba(15, 23, 42, 0.14), rgba(0, 0, 0, 0.55)), 0 2px 6px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0));
+      --shadow-lg: 0 20px 44px -16px light-dark(rgba(15, 23, 42, 0.28), rgba(0, 0, 0, 0.72));
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { getMachine } from "../machines/registry.js";
+import { getMachine, resolveMatrixCellKey } from "../machines/registry.js";
 import { numOrNull, strOrNull, toBool } from "../datos.js";
 import {
   $,
@@ -10,6 +10,7 @@ import {
   bloqueBarrasDobles,
   bloqueTablasLR,
   bloquePQ2,
+  bloqueMatriz,
   bloqueZonasTemp,
   bloquePerfilTermico,
   bloqueTarjetas,
@@ -48,6 +49,11 @@ function hasSectionData(sec, row) {
     return [...(sec.left || []), ...(sec.right || [])].some(
       (r) => filled(r.l, r.lFallback) || (r.r && filled(r.r, r.rFallback))
     );
+  }
+  if (sec.type === "matrix-table") {
+    const cols = sec.columns || [];
+    const rows = sec.rows || [];
+    return rows.some((r) => cols.some((c) => filled(resolveMatrixCellKey(sec, r, c))));
   }
   if (sec.type === "tooling") {
     const c = sec.cabezal || {};
@@ -114,6 +120,39 @@ function renderSection(sec, f, row) {
       return [r.label, lv, numOrNull(readVal(row, r.r, r.rFallback))];
     };
     return headerWrap(`${secH(sec.tag, sec.title, sec.sub || "")}${bloqueTablasLR(sec.left.map(mapRow), sec.right.map(mapRow))}`);
+  }
+
+  if (sec.type === "matrix-table") {
+    const cols = (sec.columns || []).map((c) => ({
+      key: c.key,
+      label: c.label || c.key,
+      unit: c.unit || "",
+      type: c.type || "num"
+    }));
+    const rows = (sec.rows || []).map((r) => {
+      const values = {};
+      cols.forEach((c) => {
+        const key = resolveMatrixCellKey(sec, r, c);
+        const raw = key ? readVal(row, key) : null;
+        if (c.type === "bool") values[c.key] = raw === null ? null : toBool(raw);
+        else if (c.type === "text") values[c.key] = strOrNull(raw);
+        else values[c.key] = numOrNull(raw);
+      });
+      return {
+        label: r.label || r.title || r.short || r.prefix || "",
+        sub: r.sub || "",
+        values
+      };
+    });
+    const noteHtml = sec.note ? `<p class="note">${esc(sec.note)}</p>` : "";
+    return headerWrap(
+      `${secH(sec.tag, sec.title, sec.sub || "")}${bloqueMatriz(cols, rows, {
+        rowHeader: sec.rowHeader || "Etapa / Estación",
+        caption: sec.caption || "",
+        pend: sec.pend || "Por reg.",
+        decimals: sec.decimales ? 1 : null
+      })}${noteHtml}`
+    );
   }
 
   if (sec.type === "pq-valve") {

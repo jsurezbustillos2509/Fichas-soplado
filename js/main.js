@@ -1,9 +1,10 @@
 import { CATEGORIAS } from "./config.js";
-import { loadRecetas, loadHmiRow, refreshAllData, onSyncUpdate, hasRecetasCache, hasHmiCache, prefetchAllHmi } from "./datos.js";
+import { loadRecetas, loadHmiRow, refreshAllData, onSyncUpdate, hasRecetasCache, hasHmiCache, prefetchAllHmi, resolveFichaByHash } from "./datos.js";
 import { $, toast } from "./ui/bloques.js";
 import { renderCategorias } from "./ui/categorias.js";
 import { renderCatalog } from "./ui/catalogo.js";
 import { renderFicha } from "./ui/ficha.js";
+import { renderSupervisor } from "./ui/supervisor.js";
 import { closeAllModals, hasOpenModal } from "./ui/modal.js";
 import { skeletonCatalog, skeletonFicha, errorBox } from "./ui/skeleton.js";
 import { openGlobalSearch, bindGlobalSearchHotkeys } from "./ui/buscador.js";
@@ -168,7 +169,7 @@ onSyncUpdate((meta) => {
   updateSyncUi(meta);
   if (meta.fichas) FICHAS = meta.fichas;
   if (meta.updatedRecetas) {
-    if (hasOpenModal() || hasActiveInput() || isOnFichaRoute()) {
+    if (hasOpenModal() || hasActiveInput() || isOnFichaRoute() || currentId === "supervisor") {
       showSyncBanner(
         "Hay datos nuevos en Google Sheets",
         "Actualizar ahora",
@@ -221,10 +222,23 @@ function schedulePrefetchHmi() {
 // ---------------- Enrutador reactivo ----------------
 async function route() {
   const h = (location.hash || "").slice(1);
+  if (h === "supervisor") {
+    const key = "supervisor";
+    if (key === currentId) return;
+    currentId = key;
+    closeAllModals({ force: true, restoreFocus: false });
+    window.scrollTo(0, 0);
+    renderSupervisor(FICHAS);
+    return;
+  }
+
   const catMatch = h.startsWith("cat-")
     ? CATEGORIAS.find((c) => c.id === h.slice(4))
     : null;
-  const f = !catMatch ? FICHAS.find((x) => x.id === h) : null;
+  const f = !catMatch && h ? resolveFichaByHash(FICHAS, h) : null;
+  if (f && h !== f.id && typeof history !== "undefined" && typeof history.replaceState === "function") {
+    history.replaceState(null, "", `#${f.id}`);
+  }
   const key = f ? f.id : catMatch ? `cat:${catMatch.id}` : "home";
 
   if (key === currentId) return;
