@@ -1,7 +1,6 @@
-import { getCategoriaByLayout, getMachine } from "../config.js";
+import { getCategoriaByLayout, getMachineCapabilities, SHARE_BASE } from "../config.js";
 import { pushRecentId } from "../datos.js";
 import { renderHmiBody, bindHmiInteractions } from "../hmis/index.js";
-import { SHARE_BASE } from "../config.js";
 import { $, esc, num, dateEs, moldesTxt, toast, bindFotoFallback, fotoImgHtml } from "./bloques.js";
 import { renderOperador, bindOperador, renderMolinero, bindMolinero } from "./calculadora.js";
 import { renderCronoPanel, bindCronoPanel } from "./cronometro.js";
@@ -69,9 +68,11 @@ export function renderFicha(f, hmiRow, allFichas = []) {
   pushRecentId(f.id);
 
   const url = `${SHARE_BASE}#${f.id}`;
-  const machine = getMachine(f.layout);
-  const esPet = getCategoriaByLayout(f.layout)?.id === "pet" || machine?.hasMolinero === false;
-  const rolesDisponibles = esPet ? ROLES.filter((r) => r.id !== "molinero") : ROLES;
+  const caps = getMachineCapabilities(f.layout);
+  const rolesDisponibles = caps.hasMolinero ? ROLES : ROLES.filter((r) => r.id !== "molinero");
+  const packUnit = caps.packUnit || "bolsas";
+  const isRespaldo = String(f.prioridad || "").trim().toLowerCase() === "respaldo";
+  const isArchived = f.activo === false;
   let activeRole = "operador";
   try {
     activeRole = localStorage.getItem("fp-role") || "operador";
@@ -101,12 +102,14 @@ export function renderFicha(f, hmiRow, allFichas = []) {
           : `<div class="foto ph-empty"><span>Sin foto</span></div>`}
 
         <div class="info">
-          <div class="kicker">Ficha de proceso · ${esPet ? "Soplado PET" : "Soplado PEAD"} · <span class="role-badge" id="role-badge"></span></div>
+          <div class="kicker">Ficha de proceso · ${esc(caps.processLabel)} · <span class="role-badge" id="role-badge"></span></div>
           <h1 class="sku-big">${esc(f.sku)}</h1>
           <div class="desc-big">${f.desc ? esc(f.desc) : '<span class="pend-inline">Descripción por registrar</span>'}</div>
           <div class="chips">
             <span class="chip plate-chip">MÁQUINA ${esc(f.maquina)}</span>
             <span class="chip out plate-chip-out">${moldesTxt(f)}</span>
+            ${isRespaldo ? `<span class="chip card-priority">Respaldo</span>` : ""}
+            ${isArchived ? `<span class="chip card-archived">ARCHIVADA</span>` : ""}
             ${f.observaciones ? `<span class="chip plate-chip-obs">${esc(f.observaciones)}</span>` : ""}
             <button class="active-sku-badge${isActiveSku(f) ? " is-active" : ""}" id="btn-active-sku" type="button" data-no-export="true" aria-pressed="${isActiveSku(f) ? "true" : "false"}">${isActiveSku(f) ? "● EN PRODUCCIÓN" : "Marcar activo en máquina"}</button>
           </div>
@@ -116,14 +119,14 @@ export function renderFicha(f, hmiRow, allFichas = []) {
           <div class="lcd" id="lcd-meta">
             <small>Meta${f.bolsasPeriodo ? ` (${esc(f.bolsasPeriodo)})` : ""}</small>
             <span class="dig${f.bolsas !== null && f.bolsas > 0 ? "" : " dig-pend"}">${f.bolsas !== null && f.bolsas > 0 ? Math.floor(f.bolsas) : "Por reg."}</span>
-            <span class="u">bolsas</span>
+            <span class="u">${esc(packUnit)}</span>
           </div>
-          ${esPet ? "" : `
+          ${caps.hasCiclo ? `
           <div class="lcd">
             <small>${esc(f.cicloTipo || "Ciclo real")}</small>
             <span class="dig${f.ciclo !== null && f.ciclo > 0 ? "" : " dig-pend"}">${f.ciclo !== null && f.ciclo > 0 ? num(f.ciclo) : "Por reg."}</span>
             <span class="u">${f.ciclo !== null && f.ciclo > 0 ? "segundos" : "sin ciclo"}</span>
-          </div>`}
+          </div>` : ""}
         </div>
       </div>
 
@@ -176,37 +179,28 @@ export function renderFicha(f, hmiRow, allFichas = []) {
     const box = $("#role-content");
     if (role === "operador") {
       box.innerHTML =
-        renderCronoPanel(f) +
+        (caps.hasCronometro ? renderCronoPanel(f) : "") +
         renderOperador(f) +
         renderAvanceTurno(f) +
-        renderSafetyAndTroubleshooting(f, esPet);
-      bindCronoPanel(f);
+        renderSafetyAndTroubleshooting(f, caps);
+      if (caps.hasCronometro) bindCronoPanel(f);
       bindOperador(f);
       bindAvanceTurno(f);
     } else if (role === "mecanico") {
-      box.innerHTML = renderHmiBody(f, hmiRow) + renderSafetyAndTroubleshooting(f, esPet);
+      box.innerHTML = renderHmiBody(f, hmiRow) + renderSafetyAndTroubleshooting(f, caps);
       bindHmiInteractions(box);
     } else if (role === "molinero") {
       box.innerHTML = renderMolinero(f);
       bindMolinero(f);
     } else {
-      if (esPet) {
-        box.innerHTML =
-          renderOperador(f) +
-          renderHmiBody(f, hmiRow) +
-          renderSafetyAndTroubleshooting(f, esPet);
-        bindOperador(f);
-        bindHmiInteractions(box);
-      } else {
-        box.innerHTML =
-          renderOperador(f) +
-          renderMolinero(f) +
-          renderHmiBody(f, hmiRow) +
-          renderSafetyAndTroubleshooting(f, esPet);
-        bindOperador(f);
-        bindMolinero(f);
-        bindHmiInteractions(box);
-      }
+      box.innerHTML =
+        renderOperador(f) +
+        (caps.hasMolinero ? renderMolinero(f) : "") +
+        renderHmiBody(f, hmiRow) +
+        renderSafetyAndTroubleshooting(f, caps);
+      bindOperador(f);
+      if (caps.hasMolinero) bindMolinero(f);
+      bindHmiInteractions(box);
     }
 
     box.classList.remove("role-anim");

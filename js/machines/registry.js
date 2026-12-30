@@ -49,6 +49,75 @@ export const CATEGORIAS = [
   }
 ];
 
+const DEFAULT_CYCLE_TOLERANCE = {
+  warnPct: 2,
+  badPct: 4,
+  fastWarnPct: -3,
+  fastBadPct: -6
+};
+
+export const CATEGORY_CAPABILITIES_DEFAULTS = {
+  sopladora: {
+    processType: "pead",
+    processLabel: "Soplado PEAD",
+    hasMolinero: true,
+    hasCiclo: true,
+    hasCronometro: true,
+    calcMode: "ciclo",
+    packUnit: "bolsas",
+    shiftHours: 7.2,
+    cycleTolerance: { ...DEFAULT_CYCLE_TOLERANCE },
+    requiredFields: ["maquina", "desc", "ciclo", "moldes", "cavidades", "pesoG", "envasesPorBolsa", "foto", "mp1"],
+    stations: 2
+  },
+  pet: {
+    processType: "pet",
+    processLabel: "Soplado PET",
+    hasMolinero: false,
+    hasCiclo: false,
+    hasCronometro: true,
+    calcMode: "empirico",
+    packUnit: "bolsas",
+    shiftHours: 7.2,
+    cycleTolerance: { ...DEFAULT_CYCLE_TOLERANCE },
+    requiredFields: ["maquina", "desc", "moldes", "cavidades", "pesoG", "envasesPorBolsa", "foto"],
+    stations: 1
+  },
+  inyeccion: {
+    processType: "inyeccion",
+    processLabel: "Inyección",
+    hasMolinero: true,
+    hasCiclo: true,
+    hasCronometro: true,
+    calcMode: "ciclo",
+    packUnit: "bolsas",
+    shiftHours: 7.2,
+    cycleTolerance: { ...DEFAULT_CYCLE_TOLERANCE },
+    requiredFields: ["maquina", "desc", "ciclo", "moldes", "cavidades", "pesoG", "envasesPorBolsa", "foto", "mp1"],
+    stations: 1
+  },
+  extrusora: {
+    processType: "extrusora",
+    processLabel: "Extrusión",
+    hasMolinero: true,
+    hasCiclo: false,
+    hasCronometro: false,
+    calcMode: "empirico",
+    packUnit: "kg",
+    shiftHours: 7.2,
+    cycleTolerance: { ...DEFAULT_CYCLE_TOLERANCE },
+    requiredFields: ["maquina", "desc", "pesoG", "foto", "mp1"],
+    stations: 1
+  }
+};
+
+function inferCategoriaFromLayout(layoutKey) {
+  if (layoutKey.startsWith("pet")) return "pet";
+  if (layoutKey.startsWith("iny") || layoutKey.startsWith("zsj")) return "inyeccion";
+  if (layoutKey.startsWith("ext")) return "extrusora";
+  return "sopladora";
+}
+
 export function getMachine(layout) {
   const key = String(layout || "").trim().toLowerCase();
   return MACHINE_MAP[key] || null;
@@ -56,7 +125,46 @@ export function getMachine(layout) {
 
 export function getCategoriaByLayout(layout) {
   const key = String(layout || "").trim().toLowerCase();
-  return CATEGORIAS.find((c) => c.layouts.includes(key)) || CATEGORIAS[0];
+  const machine = getMachine(key);
+  const byMachine = machine ? CATEGORIAS.find((c) => c.id === machine.categoria) : null;
+  if (byMachine) return byMachine;
+  const byList = CATEGORIAS.find((c) => c.layouts.includes(key));
+  if (byList) return byList;
+  const inferred = inferCategoriaFromLayout(key);
+  return CATEGORIAS.find((c) => c.id === inferred) || CATEGORIAS[0];
+}
+
+export function getMachineCapabilities(layout) {
+  const key = String(layout || "").trim().toLowerCase();
+  const machine = getMachine(key);
+  const categoriaId = machine?.categoria || inferCategoriaFromLayout(key);
+  const base = CATEGORY_CAPABILITIES_DEFAULTS[categoriaId] || CATEGORY_CAPABILITIES_DEFAULTS.sopladora;
+  const custom = machine?.capabilities && typeof machine.capabilities === "object" ? machine.capabilities : {};
+
+  return {
+    ...base,
+    ...custom,
+    hasMolinero: custom.hasMolinero ?? machine?.hasMolinero ?? base.hasMolinero,
+    hasCiclo: custom.hasCiclo ?? machine?.hasCiclo ?? base.hasCiclo,
+    hasCronometro: custom.hasCronometro ?? machine?.hasCronometro ?? base.hasCronometro,
+    cycleTolerance: {
+      ...base.cycleTolerance,
+      ...(custom.cycleTolerance || {})
+    },
+    requiredFields: Array.isArray(custom.requiredFields)
+      ? [...custom.requiredFields]
+      : [...base.requiredFields]
+  };
+}
+
+export function resolveMatrixCellKey(sec, row, col) {
+  if (sec && typeof sec.cellKey === "function") return sec.cellKey(row, col);
+  if (row && typeof row.cellKey === "function") return row.cellKey(col);
+  if (row?.cells && col?.key && row.cells[col.key]) return row.cells[col.key];
+  if (row?.keys && col?.key && row.keys[col.key]) return row.keys[col.key];
+  if (row?.prefix && col?.key) return `${row.prefix}_${col.key}`;
+  if (row?.key && col?.key) return `${row.key}_${col.key}`;
+  return "";
 }
 
 // Convierte las secciones declarativas de una máquina en grupos de campos para el formulario
@@ -98,6 +206,25 @@ export function getMachineFormSections(layout) {
         [1, 2, 3].forEach((i) => fields.push({ key: `${blk.prefix}_P${i}`, label: `${blk.short} P${i}`, type: "num" }));
         [1, 2, 3].forEach((i) => fields.push({ key: `${blk.prefix}_Q${i}`, label: `${blk.short} Q${i}`, type: "num" }));
       });
+    } else if (sec.type === "matrix-table") {
+      const cols = Array.isArray(sec.columns) ? sec.columns : [];
+      const rows = Array.isArray(sec.rows) ? sec.rows : [];
+      rows.forEach((row) => {
+        const rowLbl = row.short || row.label || row.title || row.prefix || "";
+        cols.forEach((col) => {
+          const key = resolveMatrixCellKey(sec, row, col);
+          if (!key) return;
+          const colLbl = col.formLabel || col.label || col.key || "";
+          const unit = col.unit || row.unit || "";
+          const label = `${rowLbl}${rowLbl && colLbl ? " · " : ""}${colLbl}${unit ? ` (${unit})` : ""}`;
+          fields.push({
+            key,
+            label,
+            type: col.type || row.type || "num",
+            ...(col.placeholder || row.placeholder ? { placeholder: col.placeholder || row.placeholder } : {})
+          });
+        });
+      });
     } else if (sec.type === "temps") {
       (sec.headerRefs || []).forEach((ref) => {
         fields.push({ key: ref.key, label: ref.formLabel || ref.label, type: "num" });
@@ -137,11 +264,22 @@ export function getMachineFormSections(layout) {
         fields.push({ key: it.key, label: it.formLabel || `${it.label}${it.unit ? ` (${it.unit})` : ""}`, type: "num" });
       });
       if (sec.statusField) {
+        const isEditable = sec.statusField.readonly === false;
         fields.push({
           key: sec.statusField.key,
-          label: `${sec.statusField.label} (Fijo)`,
+          label: isEditable ? sec.statusField.label : `${sec.statusField.label} (Fijo)`,
           type: "text",
-          fixedValue: sec.statusField.fixedValue
+          ...(isEditable
+            ? { defaultValue: sec.statusField.defaultValue ?? sec.statusField.fixedValue, readonly: false }
+            : { fixedValue: sec.statusField.fixedValue ?? sec.statusField.defaultValue })
+        });
+      }
+      if (sec.noteField) {
+        fields.push({
+          key: sec.noteField.key,
+          label: sec.noteField.label || "Nota",
+          type: "text",
+          placeholder: sec.noteField.placeholder || "Por registrar"
         });
       }
     } else if (sec.type === "tooling") {
@@ -150,6 +288,9 @@ export function getMachineFormSections(layout) {
           { key: sec.cabezal.cono, label: "Cabezal · Cono (mm)", type: "num" },
           { key: sec.cabezal.funda, label: "Cabezal · Funda (mm)", type: "num" }
         );
+        if (sec.cabezal.cuello) {
+          fields.push({ key: sec.cabezal.cuello, label: "Cabezal · Cuello (mm)", type: "num" });
+        }
       }
       if (sec.agujasLR) {
         fields.push(

@@ -677,3 +677,73 @@ export function bloqueHerramientas({ cabezal = {}, agujas = null, simple = null,
 
   return `<div class="tooling-shell">${cabezalHtml}${agujaHtml}</div>`;
 }
+
+// 9) Matriz genérica para tablas de N estaciones / etapas (ej. inyección, extrusión)
+export function bloqueMatriz(columns = [], rows = [], opts = {}) {
+  const {
+    caption = "",
+    rowHeader = "Etapa / Estación",
+    pend = "Por reg.",
+    decimals = null
+  } = opts || {};
+
+  const cols = (Array.isArray(columns) ? columns : []).map((col, idx) =>
+    typeof col === "string"
+      ? { key: String(idx), label: col, unit: "", type: "num" }
+      : {
+          key: col.key ?? String(idx),
+          label: col.label ?? col.key ?? `Col ${idx + 1}`,
+          unit: col.unit || "",
+          type: col.type || "num"
+        }
+  );
+
+  const fmtCell = (val, col) => {
+    if (val === null || val === undefined || String(val).trim() === "") {
+      return `<span class="v pend">${esc(pend)}</span>`;
+    }
+    if (col.type === "bool" || typeof val === "boolean") {
+      const on = val === true || String(val).trim().toUpperCase() === "TRUE";
+      return `<span class="pill ${on ? "ok" : "bad"}">${on ? "ON" : "OFF"}</span>`;
+    }
+    if (typeof val === "number" && Number.isFinite(val)) {
+      const txt = decimals !== null ? val.toFixed(decimals).replace(".", ",") : num(val);
+      return `<span class="v${val === 0 ? " zero" : ""}">${txt}${col.unit ? `<small> ${esc(col.unit)}</small>` : ""}</span>`;
+    }
+    return `<span class="v">${esc(val)}${col.unit ? `<small> ${esc(col.unit)}</small>` : ""}</span>`;
+  };
+
+  const headHtml = `
+    <thead>
+      <tr>
+        <th scope="col">${esc(rowHeader)}</th>
+        ${cols.map((c) => `<th scope="col">${esc(c.label)}${c.unit ? ` <small>${esc(c.unit)}</small>` : ""}</th>`).join("")}
+      </tr>
+    </thead>`;
+
+  const bodyHtml = (Array.isArray(rows) ? rows : [])
+    .map((row) => {
+      const isArr = Array.isArray(row);
+      const label = isArr ? row[0] : (row.label || row.title || row.short || "");
+      const sub = !isArr && row.sub ? `<small class="matrix-sub">${esc(row.sub)}</small>` : "";
+      const cells = cols.map((col, idx) => {
+        let val;
+        if (isArr) val = row[idx + 1];
+        else if (Array.isArray(row.values)) val = row.values[idx];
+        else if (row.values && typeof row.values === "object") val = row.values[col.key];
+        else val = row[col.key];
+        return `<td class="matrix-cell">${fmtCell(val, col)}</td>`;
+      }).join("");
+      return `<tr><th scope="row">${esc(label)}${sub}</th>${cells}</tr>`;
+    })
+    .join("");
+
+  return `
+    <div class="matrix-wrap">
+      <table class="matrix-table">
+        ${caption ? `<caption>${esc(caption)}</caption>` : ""}
+        ${headHtml}
+        <tbody>${bodyHtml}</tbody>
+      </table>
+    </div>`;
+}

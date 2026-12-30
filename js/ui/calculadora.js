@@ -1,5 +1,5 @@
 import { $, esc, num, n1, stats, secH, toast } from "./bloques.js";
-import { getCategoriaByLayout } from "../config.js";
+import { getMachineCapabilities } from "../config.js";
 import { getTurnoConfig, onTurnoConfigChange } from "./turno-config.js";
 
 const SACO_KG = 25;
@@ -100,7 +100,10 @@ function renderPesoCard(f, s) {
 export function renderOperador(f) {
   const s = stats(f);
   const horasTurno = getTurnoConfig().horas;
-  const esPet = getCategoriaByLayout(f.layout)?.id === "pet";
+  const caps = getMachineCapabilities(f.layout);
+  const isEmpirico = caps.calcMode === "empirico" || !caps.hasCiclo;
+  const packUnit = caps.packUnit || "bolsas";
+  const packUnitCap = packUnit.charAt(0).toUpperCase() + packUnit.slice(1);
   const tieneEnvBolsa = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0;
   const tieneBolsas = f.bolsas !== null && f.bolsas > 0;
   const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
@@ -121,7 +124,7 @@ export function renderOperador(f) {
 
   const pesoCard = renderPesoCard(f, s);
 
-  const tarjetasEstandar = esPet
+  const tarjetasEstandar = isEmpirico
     ? `
       <div class="stat">
         <span class="n${s.porCiclo !== null ? "" : " pend-stat"}">${s.porCiclo !== null ? s.porCiclo : "Por registrar"}</span>
@@ -131,7 +134,7 @@ export function renderOperador(f) {
       <div class="stat">
         <span class="n${f.observaciones ? "" : " pend-stat"}" style="font-size:clamp(1rem,1.9vw,1.35rem);line-height:1.15">${f.observaciones ? esc(f.observaciones) : "Sin obs."}</span>
         <span class="l">Ritmo de carga</span>
-        <span class="h">ciclo empírico por preforma</span>
+        <span class="h">ciclo empírico del proceso</span>
       </div>
       <div class="stat">
         <span class="n${tieneEnvBolsa ? "" : " pend-stat"}">${tieneEnvBolsa ? num(f.envasesPorBolsa) : "Por registrar"}</span>
@@ -140,7 +143,7 @@ export function renderOperador(f) {
       </div>
       <div class="stat">
         <span class="n${tieneBolsas ? "" : " pend-stat"}">${tieneBolsas ? num(bolsasTurnoStd) : "Por registrar"}</span>
-        <span class="l">Bolsas por turno</span>
+        <span class="l">${esc(packUnitCap)} por turno</span>
         <span class="h" id="op-bolsas-turno-sub">${esBolsasHora && tieneBolsas ? `${num(f.bolsas)}/h × ${n1(horasTurno)} h` : `turno de ${n1(horasTurno)} h`}</span>
       </div>
       ${pesoCard}`
@@ -167,7 +170,7 @@ export function renderOperador(f) {
       </div>
       <div class="stat">
         <span class="n${bolsasHoraTxt === "Por registrar" ? " pend-stat" : ""}">${bolsasHoraTxt}</span>
-        <span class="l">${tieneEnvBolsa || esBolsasHora ? "Bolsas por hora" : "Bolsas estándar"}</span>
+        <span class="l">${tieneEnvBolsa || esBolsasHora ? `${esc(packUnitCap)} por hora` : `${esc(packUnitCap)} estándar`}</span>
         <span class="h">${bolsasSub}</span>
       </div>
       ${pesoCard}`;
@@ -189,8 +192,8 @@ export function renderOperador(f) {
       </div>
       <div class="mix-grid">
         <div class="mix-card hi">
-          <div class="code">OBJETIVO EN BOLSAS</div>
-          <div class="name">Bolsas a entregar</div>
+          <div class="code">OBJETIVO EN ${esc(packUnit.toUpperCase())}</div>
+          <div class="name">${esc(packUnitCap)} a entregar</div>
           <div class="qty" id="op-res-bolsas">—</div>
         </div>
         <div class="mix-card">
@@ -198,14 +201,14 @@ export function renderOperador(f) {
           <div class="name">Envases estándar</div>
           <div class="qty" id="op-res-env">—</div>
         </div>
-        ${esPet ? "" : `
+        ${isEmpirico ? "" : `
         <div class="mix-card">
           <div class="code">CONSUMO ESTIMADO</div>
           <div class="name">Material requerido</div>
           <div class="qty" id="op-res-kg">—</div>
         </div>`}
       </div>
-      ${!tieneEnvBolsa ? `<p class="note"><span class="flag">DATO PENDIENTE</span>Agrega la columna <b>envases_por_bolsa</b> en tu hoja Recetas para calcular automáticamente las bolsas por turno.</p>` : ""}
+      ${!tieneEnvBolsa ? `<p class="note"><span class="flag">DATO PENDIENTE</span>Agrega la columna <b>envases_por_bolsa</b> en tu hoja Recetas para calcular automáticamente las ${esc(packUnit)} por turno.</p>` : ""}
     </div>`;
 }
 
@@ -213,7 +216,9 @@ export function bindOperador(f) {
   const box = $("#op-calc");
   if (!box) return;
   const s = stats(f);
-  const esPet = getCategoriaByLayout(f.layout)?.id === "pet";
+  const caps = getMachineCapabilities(f.layout);
+  const isEmpirico = caps.calcMode === "empirico" || !caps.hasCiclo;
+  const packUnit = caps.packUnit || "bolsas";
   const esBolsasHora = String(f.bolsasPeriodo || "").toUpperCase().includes("HORA");
   const input = $("#op-hrs", box);
   const btnTurno = box.querySelector("[data-hrs-turno]");
@@ -235,7 +240,7 @@ export function bindOperador(f) {
     const bolsasTurno = getBolsasTurno(horasTurno);
     const h = Math.max(0, Number(hrs) || 0);
 
-    if (esPet) {
+    if (isEmpirico) {
       const totalBolsas = bolsasTurno > 0 ? (bolsasTurno * h) / horasTurno : 0;
       const totalEnv = f.envasesPorBolsa !== null && f.envasesPorBolsa > 0
         ? Math.round(totalBolsas * f.envasesPorBolsa)
@@ -244,7 +249,7 @@ export function bindOperador(f) {
         ? Math.round(totalBolsas).toLocaleString("es-ES")
         : n1(totalBolsas);
 
-      elBolsas.innerHTML = bolsasTurno > 0 ? `${bolsasFmt} <small>bolsas</small>` : `<small>Por registrar</small>`;
+      elBolsas.innerHTML = bolsasTurno > 0 ? `${bolsasFmt} <small>${esc(packUnit)}</small>` : `<small>Por registrar</small>`;
       elEnv.innerHTML = bolsasTurno > 0 && f.envasesPorBolsa > 0
         ? `${totalEnv.toLocaleString("es-ES")} <small>env.</small>`
         : `<small>Por registrar</small>`;
@@ -256,7 +261,7 @@ export function bindOperador(f) {
       const totalKg = f.pesoG > 0 ? (totalEnv * f.pesoG) / 1000 : 0;
 
       elBolsas.innerHTML = (f.envasesPorBolsa > 0 && s.teorico !== null) || bolsasTurno > 0
-        ? `${Math.floor(totalBolsas).toLocaleString("es-ES")} <small>bolsas</small>`
+        ? `${Math.floor(totalBolsas).toLocaleString("es-ES")} <small>${esc(packUnit)}</small>`
         : `<small>Por registrar</small>`;
       elEnv.innerHTML = s.teorico > 0
         ? `${totalEnv.toLocaleString("es-ES")} <small>env.</small>`

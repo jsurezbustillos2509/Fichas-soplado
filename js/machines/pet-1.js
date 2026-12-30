@@ -10,6 +10,19 @@ export default {
   hasMolinero: false,
   hasCiclo: false,
   hasCronometro: true,
+  capabilities: {
+    processType: "pet",
+    processLabel: "Soplado PET",
+    hasMolinero: false,
+    hasCiclo: false,
+    hasCronometro: true,
+    calcMode: "empirico",
+    packUnit: "bolsas",
+    shiftHours: 7.2,
+    cycleTolerance: { warnPct: 2, badPct: 4, fastWarnPct: -3, fastBadPct: -6 },
+    requiredFields: ["maquina", "desc", "moldes", "cavidades", "pesoG", "envasesPorBolsa", "foto"],
+    stations: 1
+  },
   sections: [
     {
       id: "time-setting",

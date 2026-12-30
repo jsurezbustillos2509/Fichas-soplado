@@ -1,16 +1,21 @@
-import { getMissingFields, isFichaIncompleta } from "../datos.js";
+import { getMissingFields, isFichaIncompleta, normalizeSearchText } from "../datos.js";
 import { CATEGORIAS } from "../config.js";
 import { $, esc, num, stats, bindFotoFallback, fotoImgHtml } from "./bloques.js";
 import { openNewSkuFlow, openCloneSkuFlow } from "./nuevo-sku.js";
 import { getMachineSvg } from "./categorias.js";
 
 const VIEW_KEY = "fp-catalog-view-v2";
+const PAGE_SIZE = 48;
+const SEARCH_DEBOUNCE_MS = 120;
+
+const skuCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 
 const filt = {
   maq: "",
   estado: "todas", // todas | completas | incompletas | sinfoto
   sort: "sku",     // sku | recientes | ciclo | peso
-  q: ""
+  q: "",
+  showArchived: false
 };
 
 function getSavedViewMode() {
@@ -18,7 +23,7 @@ function getSavedViewMode() {
     const saved = localStorage.getItem(VIEW_KEY);
     if (saved === "cards" || saved === "table") return saved;
   } catch (e) {}
-  return window.innerWidth >= 1024 ? "cards" : "cards";
+  return "cards";
 }
 
 function saveViewMode(mode) {
@@ -27,50 +32,86 @@ function saveViewMode(mode) {
   } catch (e) {}
 }
 
-function matchesQuery(f, rawQ) {
-  const q = rawQ.trim().toLowerCase();
-  if (!q) return true;
-  const hay = [
-    f.sku,
-    f.desc,
-    f.maquina,
-    f.observaciones,
-    f.preparada?.mp1?.nombre,
-    f.preparada?.mp1?.codigo,
-    f.preparada?.mp2?.nombre,
-    f.preparada?.master?.nombre
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  return q.split(/\s+/).every((tk) => hay.includes(tk));
+function getSearchIndex(f) {
+  if (typeof f._search === "string") return f._search;
+  return normalizeSearchText(
+    [
+      f.sku,
+      f.desc,
+      f.maquina,
+      f.layout,
+      f.observaciones,
+      f.preparada?.mp1?.nombre,
+      f.preparada?.mp1?.codigo,
+      f.preparada?.mp2?.nombre,
+      f.preparada?.mp2?.codigo,
+      f.preparada?.master?.nombre,
+      f.preparada?.master?.codigo
+    ]
+      .filter(Boolean)
+      .join(" ")
+  );
+}
+
+function matchesTokens(f, tokens) {
+  if (!tokens.length) return true;
+  const hay = getSearchIndex(f);
+  return tokens.every((tk) => hay.includes(tk));
 }
 
 function sortList(list, sortBy) {
   const copy = [...list];
   if (sortBy === "recientes") {
-    return copy.sort((a, b) => (b.fecha || "").localeCompare(a.fecha || "") || a.sku.localeCompare(b.sku));
+    return copy.sort((a, b) => (b.fecha || "").localeCompare(a.fecha || "") || skuCollator.compare(a.sku || "", b.sku || ""));
   }
   if (sortBy === "ciclo") {
-    return copy.sort((a, b) => (a.ciclo ?? 9999) - (b.ciclo ?? 9999));
+    return copy.sort((a, b) => (a.ciclo ?? 9999) - (b.ciclo ?? 9999) || skuCollator.compare(a.sku || "", b.sku || ""));
   }
   if (sortBy === "peso") {
-    return copy.sort((a, b) => (b.pesoG ?? -1) - (a.pesoG ?? -1));
+    return copy.sort((a, b) => (b.pesoG ?? -1) - (a.pesoG ?? -1) || skuCollator.compare(a.sku || "", b.sku || ""));
   }
-  return copy.sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true }));
+  return copy.sort((a, b) => skuCollator.compare(a.sku || "", b.sku || ""));
+}
+
+function buildSkuMachineMap(fichas) {
+  const map = new Map();
+  for (const f of fichas) {
+    if (f.activo === false) continue;
+    const key = String(f.sku || "").trim().toUpperCase();
+    if (!key) continue;
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key).add(f.layout || f.maquina || "");
+  }
+  return map;
 }
 
 export function renderCatalog(fichas, catId = "sopladora") {
   const cat = CATEGORIAS.find((c) => c.id === catId) || CATEGORIAS[0];
-  const catFichas = fichas.filter((f) => cat.layouts.includes(f.layout));
-  const maqs = [...new Set(catFichas.map((f) => f.maquina).filter(Boolean))].sort();
+  const allCatFichas = fichas.filter((f) => cat.layouts.includes(f.layout));
+  const archivedCount = allCatFichas.filter((f) => f.activo === false).length;
+  if (archivedCount === 0) filt.showArchived = false;
+
+  const baseFichas = filt.showArchived
+    ? allCatFichas
+    : allCatFichas.filter((f) => f.activo !== false);
+
+  const maqs = [...new Set(baseFichas.map((f) => f.maquina).filter(Boolean))].sort(skuCollator.compare);
   if (filt.maq && !maqs.includes(filt.maq)) filt.maq = "";
 
-  let viewMode = getSavedViewMode();
+  const skuMachineMap = buildSkuMachineMap(fichas);
+  const showRespaldoBadge = (f) => {
+    if (f.prioridad === "respaldo") return true;
+    const key = String(f.sku || "").trim().toUpperCase();
+    return (skuMachineMap.get(key)?.size || 0) > 1;
+  };
 
-  const totalInc = catFichas.filter(isFichaIncompleta).length;
-  const totalComp = catFichas.length - totalInc;
-  const totalSinFoto = catFichas.filter((f) => !f.foto).length;
+  let viewMode = getSavedViewMode();
+  let visibleLimit = PAGE_SIZE;
+  let searchTimer = null;
+
+  const totalInc = baseFichas.filter((f) => isFichaIncompleta(f)).length;
+  const totalComp = baseFichas.length - totalInc;
+  const totalSinFoto = baseFichas.filter((f) => !f.foto).length;
 
   $("#app").innerHTML = `
     <div class="nav">
@@ -125,10 +166,10 @@ export function renderCatalog(fichas, catId = "sopladora") {
         <div class="pill-rows">
           <div class="pill-group" role="group" aria-label="Filtrar por máquina">
             <span class="pill-grp-lbl">Máquina</span>
-            <button class="filter-pill${!filt.maq ? " active" : ""}" type="button" data-maq="" aria-pressed="${!filt.maq}">Todas (${catFichas.length})</button>
+            <button class="filter-pill${!filt.maq ? " active" : ""}" type="button" data-maq="" aria-pressed="${!filt.maq}">Todas (${baseFichas.length})</button>
             ${maqs
               .map((m) => {
-                const cnt = catFichas.filter((f) => f.maquina === m).length;
+                const cnt = baseFichas.filter((f) => f.maquina === m).length;
                 const act = filt.maq === m;
                 return `<button class="filter-pill${act ? " active" : ""}" type="button" data-maq="${esc(m)}" aria-pressed="${act}">${esc(m)} (${cnt})</button>`;
               })
@@ -141,6 +182,9 @@ export function renderCatalog(fichas, catId = "sopladora") {
             <button class="filter-pill ok${filt.estado === "completas" ? " active" : ""}" type="button" data-est="completas" aria-pressed="${filt.estado === "completas"}">Completas (${totalComp})</button>
             <button class="filter-pill warn${filt.estado === "incompletas" ? " active" : ""}" type="button" data-est="incompletas" aria-pressed="${filt.estado === "incompletas"}">Incompletas (${totalInc})</button>
             <button class="filter-pill${filt.estado === "sinfoto" ? " active" : ""}" type="button" data-est="sinfoto" aria-pressed="${filt.estado === "sinfoto"}">Sin foto (${totalSinFoto})</button>
+            ${archivedCount > 0
+              ? `<button class="filter-pill${filt.showArchived ? " active" : ""}" type="button" id="f-archived-toggle" aria-pressed="${filt.showArchived}">Archivados (${archivedCount})</button>`
+              : ""}
             <button class="btn-link" id="f-clear" type="button">Limpiar</button>
           </div>
         </div>
@@ -153,7 +197,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
   const stage = $("#catalog-stage");
 
   const draw = () => {
-    if (!cat.layouts.length || !catFichas.length) {
+    if (!cat.layouts.length || !allCatFichas.length) {
       $("#count").textContent = "0 fichas";
       stage.innerHTML = `
         <div class="empty-machine-box">
@@ -167,21 +211,30 @@ export function renderCatalog(fichas, catId = "sopladora") {
       return;
     }
 
-    const filtered = catFichas.filter((f) => {
+    const qNorm = normalizeSearchText(filt.q.trim());
+    const tokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
+
+    const filtered = baseFichas.filter((f) => {
       if (filt.maq && f.maquina !== filt.maq) return false;
       if (filt.estado === "completas" && isFichaIncompleta(f)) return false;
       if (filt.estado === "incompletas" && !isFichaIncompleta(f)) return false;
       if (filt.estado === "sinfoto" && f.foto) return false;
-      return matchesQuery(f, filt.q);
+      return matchesTokens(f, tokens);
     });
     const list = sortList(filtered, filt.sort);
+    const pageItems = list.slice(0, visibleLimit);
+    const remaining = Math.max(0, list.length - pageItems.length);
 
-    $("#count").textContent = `${list.length} de ${catFichas.length} ${catFichas.length === 1 ? "ficha" : "fichas"}`;
+    $("#count").textContent = `${list.length} de ${baseFichas.length} ${baseFichas.length === 1 ? "ficha" : "fichas"}`;
 
     if (!list.length) {
       stage.innerHTML = `<div class="empty">Ninguna ficha coincide con los filtros activos. Prueba limpiando la búsqueda o eligiendo otra máquina.</div>`;
       return;
     }
+
+    const loadMoreHtml = remaining > 0
+      ? `<button class="btn catalog-load-more" type="button" data-load-more="1">Mostrar más (${remaining} restantes)</button>`
+      : "";
 
     if (viewMode === "table") {
       stage.innerHTML = `
@@ -203,18 +256,24 @@ export function renderCatalog(fichas, catId = "sopladora") {
               </tr>
             </thead>
             <tbody>
-              ${list
+              ${pageItems
                 .map((f, idx) => {
-                  const missing = getMissingFields(f);
+                  const missing = Array.isArray(f._missing) ? f._missing : getMissingFields(f);
                   const master = f.preparada?.master?.nombre || "";
                   const mp = f.preparada?.mp1?.nombre || "";
-                  return `<tr style="--d:${Math.min(idx * 18, 220)}ms">
+                  const archived = f.activo === false;
+                  const respaldo = showRespaldoBadge(f);
+                  return `<tr class="${archived ? "card-archived" : ""}" style="--d:${Math.min(idx * 12, 180)}ms">
                     <td class="thumb-cell" data-label="Envase">
                       <a href="#${esc(f.id)}" class="tbl-thumb${f.foto ? "" : " ph-empty"}">
                         ${f.foto ? fotoImgHtml(f, { thumb: true, eager: idx < 8, sizes: "56px" }) : `<span>S/F</span>`}
                       </a>
                     </td>
-                    <td class="mono-cell" data-label="SKU"><a class="sku-link" href="#${esc(f.id)}">${esc(f.sku)}</a></td>
+                    <td class="mono-cell" data-label="SKU">
+                      <a class="sku-link" href="#${esc(f.id)}">${esc(f.sku)}</a>
+                      ${respaldo ? `<span class="card-priority">Respaldo</span>` : ""}
+                      ${archived ? `<span class="chip warn">Archivada</span>` : ""}
+                    </td>
                     <td class="desc-cell" data-label="Descripción">${f.desc ? esc(f.desc) : '<span class="pend-inline">Por registrar</span>'}</td>
                     <td data-label="Máquina"><span class="chip">${esc(f.maquina)}</span></td>
                     <td class="mono-cell" data-label="Molde × Cav.">${f.moldes && f.cavidades ? `${f.moldes}×${f.cavidades}` : "—"}</td>
@@ -238,65 +297,82 @@ export function renderCatalog(fichas, catId = "sopladora") {
                 .join("")}
             </tbody>
           </table>
-        </div>`;
+        </div>
+        ${loadMoreHtml}`;
     } else {
-      stage.innerHTML = `<div class="cards">${list
-        .map((f, idx) => {
-          const s = stats(f);
-          const missing = getMissingFields(f);
-          const master = f.preparada?.master?.nombre;
-          const fotoHtml = f.foto
-            ? `<div class="ph">${fotoImgHtml(f, { thumb: true, eager: idx < 4, highPriority: idx < 2, sizes: "(max-width:640px) 160px, 260px" })}</div>`
-            : `<div class="ph ph-empty"><span>Sin foto</span></div>`;
-          return `<article class="card" style="--d:${Math.min(idx * 28, 280)}ms">
-            <a class="card-hit" href="#${esc(f.id)}">
-              ${fotoHtml}
-              <div class="body">
-                <div class="card-top">
-                  <div class="sku">${esc(f.sku)}</div>
-                  ${missing.length === 0
-                    ? `<span class="dot-status ok" title="Ficha completa"></span>`
-                    : `<span class="chip warn" title="Falta: ${esc(missing.join(", "))}">Faltan ${missing.length}</span>`}
+      stage.innerHTML = `
+        <div class="cards">${pageItems
+          .map((f, idx) => {
+            const s = stats(f);
+            const missing = Array.isArray(f._missing) ? f._missing : getMissingFields(f);
+            const master = f.preparada?.master?.nombre;
+            const archived = f.activo === false;
+            const respaldo = showRespaldoBadge(f);
+            const fotoHtml = f.foto
+              ? `<div class="ph">${fotoImgHtml(f, { thumb: true, eager: idx < 4, highPriority: idx < 2, sizes: "(max-width:640px) 160px, 260px" })}</div>`
+              : `<div class="ph ph-empty"><span>Sin foto</span></div>`;
+            return `<article class="card catalog-card-cv${archived ? " card-archived" : ""}" style="--d:${Math.min(idx * 20, 220)}ms">
+              <a class="card-hit" href="#${esc(f.id)}">
+                ${fotoHtml}
+                <div class="body">
+                  <div class="card-top">
+                    <div class="sku">${esc(f.sku)}</div>
+                    ${missing.length === 0
+                      ? `<span class="dot-status ok" title="Ficha completa"></span>`
+                      : `<span class="chip warn" title="Falta: ${esc(missing.join(", "))}">Faltan ${missing.length}</span>`}
+                  </div>
+                  <div class="desc">${f.desc ? esc(f.desc) : '<span class="pend-inline">Descripción por registrar</span>'}</div>
+                  <div class="chips">
+                    <span class="chip">${esc(f.maquina)}</span>
+                    ${respaldo ? `<span class="card-priority">Respaldo</span>` : ""}
+                    ${archived ? `<span class="chip warn">Archivada</span>` : ""}
+                    <span class="chip out">${f.moldes && f.cavidades ? `${f.moldes}×${f.cavidades} cav.` : "Molde pend."}</span>
+                    ${master ? `<span class="chip color-chip">${esc(master)}</span>` : ""}
+                  </div>
+                  <div class="mini">
+                    <span><b>${f.ciclo !== null ? num(f.ciclo) + " s" : "—"}</b> ciclo</span>
+                    <span><b>${s.porCiclo !== null ? s.porCiclo : "—"}</b> env/ciclo</span>
+                    <span><b>${f.pesoG !== null ? num(f.pesoG) + " g" : "—"}</b> peso</span>
+                  </div>
+                  ${missing.length > 0 ? `<div class="card-missing">Pendiente: ${esc(missing.slice(0, 3).join(", "))}${missing.length > 3 ? "…" : ""}</div>` : ""}
                 </div>
-                <div class="desc">${f.desc ? esc(f.desc) : '<span class="pend-inline">Descripción por registrar</span>'}</div>
-                <div class="chips">
-                  <span class="chip">${esc(f.maquina)}</span>
-                  <span class="chip out">${f.moldes && f.cavidades ? `${f.moldes}×${f.cavidades} cav.` : "Molde pend."}</span>
-                  ${master ? `<span class="chip color-chip">${esc(master)}</span>` : ""}
-                </div>
-                <div class="mini">
-                  <span><b>${f.ciclo !== null ? num(f.ciclo) + " s" : "—"}</b> ciclo</span>
-                  <span><b>${s.porCiclo !== null ? s.porCiclo : "—"}</b> env/ciclo</span>
-                  <span><b>${f.pesoG !== null ? num(f.pesoG) + " g" : "—"}</b> peso</span>
-                </div>
-                ${missing.length > 0 ? `<div class="card-missing">Pendiente: ${esc(missing.slice(0, 3).join(", "))}${missing.length > 3 ? "…" : ""}</div>` : ""}
-              </div>
-            </a>
-            <button class="card-clone-btn" type="button" data-clone-id="${esc(f.id)}" title="Clonar SKU ${esc(f.sku)}" aria-label="Clonar SKU ${esc(f.sku)}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-              </svg>
-              <span>Clonar</span>
-            </button>
-          </article>`;
-        })
-        .join("")}</div>`;
+              </a>
+              <button class="card-clone-btn" type="button" data-clone-id="${esc(f.id)}" title="Clonar SKU ${esc(f.sku)}" aria-label="Clonar SKU ${esc(f.sku)}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                <span>Clonar</span>
+              </button>
+            </article>`;
+          })
+          .join("")}</div>
+        ${loadMoreHtml}`;
     }
 
     stage.querySelectorAll("img").forEach(bindFotoFallback);
-
-    stage.querySelectorAll("[data-clone-id]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const src = fichas.find((x) => x.id === btn.dataset.cloneId);
-        if (!src) return;
-        openCloneSkuFlow(src, null, fichas, (created) => {
-          location.hash = created.id;
-        });
-      });
-    });
   };
+
+  // Delegación única de eventos sobre #catalog-stage (escala para 500+ SKUs)
+  stage.addEventListener("click", (e) => {
+    const loadMoreBtn = e.target.closest("[data-load-more]");
+    if (loadMoreBtn) {
+      e.preventDefault();
+      visibleLimit += PAGE_SIZE;
+      draw();
+      return;
+    }
+
+    const cloneBtn = e.target.closest("[data-clone-id]");
+    if (cloneBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const src = fichas.find((x) => x.id === cloneBtn.dataset.cloneId);
+      if (!src) return;
+      openCloneSkuFlow(src, null, fichas, (created) => {
+        location.hash = created.id;
+      });
+    }
+  });
 
   // Bind controls
   const btnNew = $("#btn-new-sku");
@@ -310,7 +386,11 @@ export function renderCatalog(fichas, catId = "sopladora") {
   if (inQ) {
     inQ.addEventListener("input", (e) => {
       filt.q = e.target.value;
-      draw();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        visibleLimit = PAGE_SIZE;
+        draw();
+      }, SEARCH_DEBOUNCE_MS);
     });
   }
 
@@ -318,6 +398,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
   if (selSort) {
     selSort.addEventListener("change", (e) => {
       filt.sort = e.target.value;
+      visibleLimit = PAGE_SIZE;
       draw();
     });
   }
@@ -345,6 +426,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
   document.querySelectorAll("[data-maq]").forEach((btn) => {
     btn.addEventListener("click", () => {
       filt.maq = btn.dataset.maq;
+      visibleLimit = PAGE_SIZE;
       document.querySelectorAll("[data-maq]").forEach((b) => {
         const act = b === btn;
         b.classList.toggle("active", act);
@@ -357,6 +439,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
   document.querySelectorAll("[data-est]").forEach((btn) => {
     btn.addEventListener("click", () => {
       filt.estado = btn.dataset.est;
+      visibleLimit = PAGE_SIZE;
       document.querySelectorAll("[data-est]").forEach((b) => {
         const act = b === btn;
         b.classList.toggle("active", act);
@@ -366,11 +449,18 @@ export function renderCatalog(fichas, catId = "sopladora") {
     });
   });
 
+  $("#f-archived-toggle")?.addEventListener("click", () => {
+    filt.showArchived = !filt.showArchived;
+    renderCatalog(fichas, cat.id);
+  });
+
   $("#f-clear")?.addEventListener("click", () => {
+    clearTimeout(searchTimer);
     filt.maq = "";
     filt.estado = "todas";
     filt.sort = "sku";
     filt.q = "";
+    filt.showArchived = false;
     renderCatalog(fichas, cat.id);
   });
 

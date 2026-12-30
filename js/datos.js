@@ -1,4 +1,10 @@
-import { URL_RECETAS, HMI_URLS, GITHUB_RAW_BASE, IMG_ENVASES_DIR } from "./config.js";
+import {
+  URL_RECETAS,
+  HMI_URLS,
+  GITHUB_RAW_BASE,
+  IMG_ENVASES_DIR,
+  getMachineCapabilities
+} from "./config.js";
 import { idbGet, idbSet } from "./storage-idb.js";
 
 const CACHE_RECETAS_KEY = "fp-cache-recetas-v2";
@@ -58,6 +64,35 @@ export const toBool = (v) => {
   const s = String(v ?? "").trim().toUpperCase();
   return s === "TRUE" || s === "VERDADERO" || s === "1" || s === "SI" || s === "SÍ";
 };
+
+export function normalizeSearchText(s) {
+  return String(s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function buildLegacyId(sku) {
+  const clean = String(sku || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return clean ? `sku-${clean}` : "";
+}
+
+export function buildCompositeId(sku, layout) {
+  const legacy = buildLegacyId(sku);
+  const lay = String(layout || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!legacy) return "";
+  return lay ? `${legacy}--${lay}` : legacy;
+}
 
 // ---------------- Normalización inteligente de fotos (Opción 1) ----------------
 // Traduce automáticamente URLs antiguas de la raíz del repo y nombres sueltos
@@ -155,6 +190,7 @@ async function fetchCsv(url) {
 }
 
 function readStorageJson(key) {
+  if (typeof localStorage === "undefined") return null;
   try {
     const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
@@ -164,12 +200,14 @@ function readStorageJson(key) {
 }
 
 function writeStorageJson(key, value) {
+  if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (e) {}
 }
 
 function readFlag(key) {
+  if (typeof localStorage === "undefined") return false;
   try {
     return localStorage.getItem(key) === "1";
   } catch (e) {
@@ -178,6 +216,7 @@ function readFlag(key) {
 }
 
 function writeFlag(key) {
+  if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(key, "1");
   } catch (e) {}
@@ -212,6 +251,7 @@ async function writeTableCache(key, flagKey, payload) {
 
 let recetasCache = null;
 let recetasRawSig = "";
+let recetasRawById = new Map();
 const hmiCache = new Map();
 const hmiUpdatedAt = new Map();
 const localHmiRows = new Map();
@@ -342,15 +382,65 @@ function emitSync(updatedRecetas = false) {
   });
 }
 
+function parseActivo(v) {
+  const s = String(v ?? "").trim().toUpperCase();
+  if (!s || EMPTY_PLACEHOLDERS.has(s.toLowerCase())) return true;
+  if (
+    s === "FALSE" ||
+    s === "FALSO" ||
+    s === "0" ||
+    s === "NO" ||
+    s === "INACTIVO" ||
+    s === "ARCHIVADO" ||
+    s === "ARCHIVADA"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function resolveFichaByHash(fichas, hash) {
+  const target = String(hash || "").trim();
+  if (!target || !Array.isArray(fichas)) return null;
+
+  const exact = fichas.find((f) => f && f.id === target);
+  if (exact) return exact;
+
+  const legacyMatches = fichas.filter(
+    (f) => f && (f.legacyId === target || buildLegacyId(f.sku) === target)
+  );
+  if (legacyMatches.length === 0) return null;
+
+  legacyMatches.sort((a, b) => {
+    const aAct = a.activo !== false ? 0 : 1;
+    const bAct = b.activo !== false ? 0 : 1;
+    if (aAct !== bAct) return aAct - bAct;
+    const aPri = a.prioridad === "principal" ? 0 : 1;
+    const bPri = b.prioridad === "principal" ? 0 : 1;
+    return aPri - bPri;
+  });
+  return legacyMatches[0] || null;
+}
+
 function mapRecetaRow(r) {
   const fotoMeta = resolveFotoUrl(r.foto);
-  return {
+  const sku = String(r.sku || "").trim();
+  const layout = String(r.layout || "").trim().toLowerCase();
+  const legacyId = strOrNull(r.legacy_id) || buildLegacyId(sku);
+  const prioridadRaw = String(r.prioridad || "").trim().toLowerCase();
+  const prioridad = prioridadRaw === "respaldo" ? "respaldo" : "principal";
+  const activo = parseActivo(r.activo);
+
+  const mapped = {
     id: String(r.id || "").trim(),
-    layout: String(r.layout || "").trim().toLowerCase(),
-    sku: String(r.sku || "").trim(),
+    legacyId,
+    layout,
+    sku,
     desc: strOrNull(r.desc) || "",
     maquina: String(r.maquina || "").trim(),
     hmi: String(r.hmi || "").trim(),
+    prioridad,
+    activo,
     ciclo: numOrNull(r.ciclo),
     cicloTipo: String(r.cicloTipo || "Ciclo real").trim(),
     moldes: numOrNull(r.moldes),
@@ -403,6 +493,23 @@ function mapRecetaRow(r) {
       variadorAMax: numOrNull(r.variador_a_max)
     }
   };
+
+  mapped._search = normalizeSearchText([
+    mapped.sku,
+    mapped.desc,
+    mapped.maquina,
+    mapped.layout,
+    mapped.observaciones,
+    mapped.preparada.mp1.nombre,
+    mapped.preparada.mp1.codigo,
+    mapped.preparada.mp2.nombre,
+    mapped.preparada.mp2.codigo,
+    mapped.preparada.master.nombre,
+    mapped.preparada.master.codigo
+  ].filter(Boolean).join(" "));
+
+  mapped._missing = getMissingFields(mapped);
+  return mapped;
 }
 
 // ---------------- Completitud y campos faltantes ----------------
@@ -437,17 +544,19 @@ function getCachedHmiState(layout, id) {
 }
 
 export function getMissingFields(f, hmiRow) {
-  const esPet = String(f.layout || "").trim().toLowerCase().startsWith("pet");
+  const caps = getMachineCapabilities(f?.layout);
+  const hasCiclo = caps ? caps.hasCiclo !== false : true;
+  const hasMolinero = caps ? caps.hasMolinero !== false : true;
   const missing = [];
   if (!f.maquina) missing.push("Máquina");
   if (!f.desc) missing.push("Descripción");
-  if (!esPet && (f.ciclo === null || f.ciclo <= 0)) missing.push("Ciclo");
+  if (hasCiclo && (f.ciclo === null || f.ciclo <= 0)) missing.push("Ciclo");
   if (f.moldes === null || f.moldes <= 0) missing.push("Moldes");
   if (f.cavidades === null || f.cavidades <= 0) missing.push("Cavidades");
   if (f.pesoG === null || f.pesoG <= 0) missing.push("Peso");
   if (f.envasesPorBolsa === null || f.envasesPorBolsa <= 0) missing.push("Env/bolsa");
   if (!f.foto) missing.push("Foto");
-  if (!esPet && (f.preparada?.mp1?.kg === null || f.preparada?.mp1?.kg <= 0)) missing.push("MP1");
+  if (hasMolinero && (f.preparada?.mp1?.kg === null || f.preparada?.mp1?.kg <= 0)) missing.push("MP1");
 
   if (hmiRow !== undefined) {
     if (countHmiParams(hmiRow) === 0) missing.push("Parámetros HMI");
@@ -487,7 +596,9 @@ export function addRecetaLocal(rawReceta, rawHmi) {
   const until = Date.now() + PENDING_SYNC_TTL_MS;
 
   if (mapped.id) {
-    localRecetaRows.set(mapped.id, { row: { ...rawReceta, id: mapped.id }, pendingSyncUntil: until });
+    const rawRow = { ...rawReceta, id: mapped.id };
+    localRecetaRows.set(mapped.id, { row: rawRow, pendingSyncUntil: until });
+    recetasRawById.set(mapped.id, rawRow);
   }
   if (recetasCache) {
     const existingIdx = recetasCache.findIndex((x) => x.id === mapped.id);
@@ -509,7 +620,9 @@ export function updateRecetaLocal(rawReceta, rawHmi) {
   const until = Date.now() + PENDING_SYNC_TTL_MS;
 
   if (mapped.id) {
-    localRecetaRows.set(mapped.id, { row: { ...rawReceta, id: mapped.id }, pendingSyncUntil: until });
+    const rawRow = { ...rawReceta, id: mapped.id };
+    localRecetaRows.set(mapped.id, { row: rawRow, pendingSyncUntil: until });
+    recetasRawById.set(mapped.id, rawRow);
   }
   if (recetasCache) {
     const idx = recetasCache.findIndex((x) => x.id === mapped.id);
@@ -520,6 +633,80 @@ export function updateRecetaLocal(rawReceta, rawHmi) {
     localHmiRows.set(mapped.id, rawHmi);
     localHmiMeta.set(mapped.id, { layout: mapped.layout, pendingSyncUntil: until });
   }
+  persistPendingMutations();
+  return mapped;
+}
+
+export function archiveRecetaLocal(id) {
+  const targetId = String(id || "").trim();
+  if (!targetId) return null;
+
+  const until = Date.now() + PENDING_SYNC_TTL_MS;
+  const pendingEntry = localRecetaRows.get(targetId);
+  const existingRaw = (pendingEntry && pendingEntry.row) || recetasRawById.get(targetId) || null;
+  const existingMapped = recetasCache ? recetasCache.find((x) => x.id === targetId) : null;
+
+  let archivedRaw;
+  if (existingRaw) {
+    archivedRaw = { ...existingRaw, id: targetId, activo: "FALSE" };
+  } else if (existingMapped) {
+    archivedRaw = {
+      id: existingMapped.id,
+      legacy_id: existingMapped.legacyId || buildLegacyId(existingMapped.sku),
+      layout: existingMapped.layout,
+      sku: existingMapped.sku,
+      desc: existingMapped.desc,
+      maquina: existingMapped.maquina,
+      hmi: existingMapped.hmi,
+      ciclo: existingMapped.ciclo ?? "",
+      cicloTipo: existingMapped.cicloTipo,
+      moldes: existingMapped.moldes ?? "",
+      cavidades: existingMapped.cavidades ?? "",
+      pesoG: existingMapped.pesoG ?? "",
+      bolsas: existingMapped.bolsas ?? "",
+      bolsasPeriodo: existingMapped.bolsasPeriodo ?? "",
+      envases_por_bolsa: existingMapped.envasesPorBolsa ?? "",
+      foto: existingMapped.fotoRaw || existingMapped.foto || "",
+      fecha: existingMapped.fecha,
+      version: existingMapped.version,
+      unidad_factor: existingMapped.unidad?.factor ?? 0.1,
+      unidad_confirmada: existingMapped.unidad?.confirmada ? "TRUE" : "FALSE",
+      leyenda: Array.isArray(existingMapped.leyenda) ? existingMapped.leyenda.join(" | ") : "",
+      observaciones: existingMapped.observaciones || "",
+      mp1_nombre: existingMapped.preparada?.mp1?.nombre || "",
+      mp1_codigo: existingMapped.preparada?.mp1?.codigo || "",
+      mp1_kg: existingMapped.preparada?.mp1?.kg ?? "",
+      mp2_nombre: existingMapped.preparada?.mp2?.nombre || "",
+      mp2_codigo: existingMapped.preparada?.mp2?.codigo || "",
+      mp2_kg: existingMapped.preparada?.mp2?.kg ?? "",
+      master_nombre: existingMapped.preparada?.master?.nombre || "",
+      master_codigo: existingMapped.preparada?.master?.codigo || "",
+      master_gr: existingMapped.preparada?.master?.gr ?? "",
+      molido_min_kg: existingMapped.preparada?.molido?.minKg ?? "",
+      molido_max_kg: existingMapped.preparada?.molido?.maxKg ?? "",
+      peso_min_g: existingMapped.tolerancias?.pesoMinG ?? "",
+      peso_max_g: existingMapped.tolerancias?.pesoMaxG ?? "",
+      peso_bruto_g: existingMapped.tolerancias?.pesoBrutoG ?? "",
+      temp_tol_c: existingMapped.tolerancias?.tempTolC ?? "",
+      variador_a_min: existingMapped.tolerancias?.variadorAMin ?? "",
+      variador_a_max: existingMapped.tolerancias?.variadorAMax ?? "",
+      prioridad: existingMapped.prioridad || "principal",
+      activo: "FALSE"
+    };
+  } else {
+    return null;
+  }
+
+  const mapped = mapRecetaRow(archivedRaw);
+  localRecetaRows.set(targetId, { row: archivedRaw, pendingSyncUntil: until });
+  recetasRawById.set(targetId, archivedRaw);
+
+  if (recetasCache) {
+    const idx = recetasCache.findIndex((x) => x.id === targetId);
+    if (idx !== -1) recetasCache[idx] = mapped;
+    else recetasCache.push(mapped);
+  }
+
   persistPendingMutations();
   return mapped;
 }
@@ -538,6 +725,7 @@ async function fetchAndStoreRecetas() {
     const nextSig = JSON.stringify(validRows);
     const changed = Boolean(recetasCache && nextSig !== recetasRawSig);
     recetasRawSig = nextSig;
+    recetasRawById = new Map(validRows.map((r) => [String(r.id).trim(), r]));
     recetasCache = validRows.map(mapRecetaRow);
     await writeTableCache(CACHE_RECETAS_KEY, FLAG_RECETAS_KEY, { rows: validRows, updatedAt: now });
     if (expiredChanged) persistPendingMutations();
@@ -560,6 +748,7 @@ export async function loadRecetas({ force = false } = {}) {
     if (stored && Array.isArray(stored.rows) && stored.rows.length > 0) {
       const merged = mergePendingRecetas(stored.rows, Date.now());
       recetasRawSig = JSON.stringify(merged);
+      recetasRawById = new Map(merged.map((r) => [String(r.id).trim(), r]));
       recetasCache = merged.map(mapRecetaRow);
       syncMeta = { source: "cache", updatedAt: stored.updatedAt || null, syncing: false };
       // Refresco silencioso en segundo plano para señal débil en planta

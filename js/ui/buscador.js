@@ -1,29 +1,25 @@
 // Buscador global instantáneo / Paleta de comandos (Ctrl+K / Cmd+K / '/')
-import { isFichaIncompleta } from "../datos.js";
+import { isFichaIncompleta, normalizeSearchText } from "../datos.js";
 import { $, esc, num, bindFotoFallback, fotoImgHtml } from "./bloques.js";
 import { openModal, closeModal } from "./modal.js";
+
+const SEARCH_DEBOUNCE_MS = 120;
+const skuCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 
 let isOpen = false;
 let activeIdx = 0;
 let currentResults = [];
 let selectedMaq = "";
 
-function norm(s) {
-  return String(s ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-}
-
 function highlight(text, query) {
   const raw = String(text ?? "");
-  const nq = norm(query);
+  const nq = normalizeSearchText(query);
   if (!nq) return esc(raw);
 
   let normStr = "";
   const idxMap = [];
   for (let i = 0; i < raw.length; i++) {
-    const piece = raw[i].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const piece = normalizeSearchText(raw[i]);
     for (let j = 0; j < piece.length; j++) {
       normStr += piece[j];
       idxMap.push(i);
@@ -50,8 +46,9 @@ function highlight(text, query) {
   return out;
 }
 
-function buildHaystack(f) {
-  return norm(
+function getSearchIndex(f) {
+  if (typeof f._search === "string") return f._search;
+  return normalizeSearchText(
     [
       f.sku,
       f.desc,
@@ -78,13 +75,15 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
   if (document.querySelector("#sku-ov, #pin-ov")) return;
   const host = $("#searchbox");
   if (!host) return;
-  const fichas = typeof getFichas === "function" ? getFichas() || [] : [];
+  const rawFichas = typeof getFichas === "function" ? getFichas() || [] : [];
+  const fichas = rawFichas.filter((f) => f.activo !== false);
   if (!fichas.length) return;
 
   isOpen = true;
   activeIdx = 0;
   selectedMaq = "";
-  const maquinas = [...new Set(fichas.map((f) => f.maquina).filter(Boolean))].sort();
+  let debounceTimer = null;
+  const maquinas = [...new Set(fichas.map((f) => f.maquina).filter(Boolean))].sort(skuCollator.compare);
 
   const layer = openModal({
     id: "global-search",
@@ -92,6 +91,7 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
     backdropSelector: "#cmd-ov",
     initialFocus: "#cmd-input",
     onClose: () => {
+      clearTimeout(debounceTimer);
       isOpen = false;
       selectedMaq = "";
     },
@@ -145,13 +145,15 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
   };
 
   const renderResults = () => {
-    const q = norm(input.value.trim());
+    const q = normalizeSearchText(input.value.trim());
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-    const queryMatches = fichas.filter((f) => {
-      if (!tokens.length) return true;
-      const hay = buildHaystack(f);
-      return tokens.every((tk) => hay.includes(tk));
-    });
+    const queryMatches = fichas
+      .filter((f) => {
+        if (!tokens.length) return true;
+        const hay = getSearchIndex(f);
+        return tokens.every((tk) => hay.includes(tk));
+      })
+      .sort((a, b) => skuCollator.compare(a.sku || "", b.sku || ""));
 
     layer.querySelectorAll("[data-cmaq]").forEach((btn) => {
       const m = btn.dataset.cmaq;
@@ -215,8 +217,11 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
   };
 
   input.addEventListener("input", () => {
-    activeIdx = 0;
-    renderResults();
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      activeIdx = 0;
+      renderResults();
+    }, SEARCH_DEBOUNCE_MS);
   });
 
   input.addEventListener("keydown", (e) => {
@@ -234,6 +239,12 @@ export function openGlobalSearch(getFichas, initialQuery = "") {
         syncActive();
       }
     } else if (e.key === "Enter") {
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+        activeIdx = 0;
+        renderResults();
+      }
       const hit = currentResults[activeIdx];
       if (hit) {
         e.preventDefault();

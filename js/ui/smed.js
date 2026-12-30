@@ -1,4 +1,4 @@
-import { getMachine, getMachineFormSections, getCategoriaByLayout } from "../config.js";
+import { getMachine, getMachineFormSections, getMachineCapabilities } from "../config.js";
 import { loadHmiRow, strOrNull, toNum } from "../datos.js";
 import { getGuiasPlanta } from "../data/guias-planta.js";
 import { $, esc, num, toast } from "./bloques.js";
@@ -558,9 +558,20 @@ export function openSmedModal(fichaDestino, hmiDestino = {}, allFichas = []) {
   loadAndRenderDiff();
 }
 
+function resolveProceso(f, procesoOrCaps) {
+  if (typeof procesoOrCaps === "string" && procesoOrCaps.trim()) {
+    return procesoOrCaps.trim().toLowerCase();
+  }
+  if (procesoOrCaps && typeof procesoOrCaps === "object" && procesoOrCaps.processType) {
+    return String(procesoOrCaps.processType).trim().toLowerCase();
+  }
+  if (procesoOrCaps === true) return "pet";
+  return getMachineCapabilities(f?.layout).processType || "pead";
+}
+
 // ---------------- Panel Seguridad (EPP / LOTO) y Troubleshooting ----------------
-export function renderSafetyAndTroubleshooting(f, esPet = false) {
-  const proceso = esPet || getCategoriaByLayout(f?.layout)?.id === "pet" ? "pet" : "pead";
+export function renderSafetyAndTroubleshooting(f, procesoOrCaps) {
+  const proceso = resolveProceso(f, procesoOrCaps);
   const guias = getGuiasPlanta(proceso);
 
   const eppHtml = guias.epp
