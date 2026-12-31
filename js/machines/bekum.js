@@ -54,7 +54,7 @@ export default {
       jumpLabel: "Calefacción",
       tag: "PANTALLA AJUSTE CALEFACCIÓN",
       title: "Zonas de temperatura",
-      sub: "Consigna SV (°C) y lectura PV (°C) · Z9 → Z1",
+      sub: "Solo consigna SET (°C) · Z9 → Z1",
       formTitle: "Zonas de temperatura (9 a 1) y turbinas",
       decimales: true,
       zones: [

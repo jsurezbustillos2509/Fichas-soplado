@@ -105,7 +105,7 @@ export default {
       jumpLabel: "Temperaturas",
       tag: "PANTALLA TEMP SETTING",
       title: "Zonas de temperatura",
-      sub: "Consigna SV (°C) y lectura PV (°C)",
+      sub: "Solo consigna SET (°C)",
       formTitle: "Zonas de temperatura (1 a 6)",
       clase: "z6",
       decimales: false,

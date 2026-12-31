@@ -392,7 +392,6 @@ export function renderMolinero(f) {
       </div>
 
       <div class="mol-sacks" id="mol-sacks"></div>
-      <div class="mol-warn" id="mol-warn" hidden role="alert"></div>
 
       <p class="note" id="mol-total"></p>
 
@@ -428,7 +427,6 @@ export function bindMolinero(f) {
   const ratioBar = $("#mol-ratio-bar", box);
   const ratioLegend = $("#mol-ratio-legend", box);
   const elSacks = $("#mol-sacks", box);
-  const elWarn = $("#mol-warn", box);
   const elMasterPct = $("#mol-master-pct", box);
   const btns = [...box.querySelectorAll("[data-mult]")];
   const modeBtns = [...box.querySelectorAll("[data-master-mode]")];
@@ -575,33 +573,6 @@ export function bindMolinero(f) {
         items.push(`<span><b>Autonomía tolva:</b> ~${n1(autoH)} h (${n1(kgHora)} kg/h)</span>`);
       }
       elSacks.innerHTML = items.join(" · ");
-    }
-
-    // Alerta % molido (> 25 % ámbar, > 35 % rojo)
-    if (elWarn) {
-      const molMinVal = minM ?? maxM ?? 0;
-      const molMaxVal = maxM ?? minM ?? 0;
-      const denomMin = baseTotal + molMinVal;
-      const denomMax = baseTotal + molMaxVal;
-      const pctMolMin = denomMin > 0 ? (molMinVal / denomMin) * 100 : 0;
-      const pctMolMax = denomMax > 0 ? (molMaxVal / denomMax) * 100 : 0;
-      const pctTxt = Math.abs(pctMolMax - pctMolMin) >= 0.2
-        ? `${n1(pctMolMin)}–${n1(pctMolMax)}%`
-        : `${n1(pctMolMax)}%`;
-
-      if (pctMolMax > 35) {
-        elWarn.hidden = false;
-        elWarn.className = "mol-warn bad";
-        elWarn.textContent = `⚠ Molido ${pctTxt} — Exceso de molido: riesgo de fragilidad / líneas de flujo.`;
-      } else if (pctMolMax > 25) {
-        elWarn.hidden = false;
-        elWarn.className = "mol-warn warn";
-        elWarn.textContent = `⚠ Molido ${pctTxt} — Porcentaje alto (> 25 %): vigilar resistencia e impacto del envase.`;
-      } else {
-        elWarn.hidden = true;
-        elWarn.className = "mol-warn";
-        elWarn.textContent = "";
-      }
     }
 
     const est = calcPrepEst();

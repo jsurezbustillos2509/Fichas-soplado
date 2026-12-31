@@ -7,6 +7,12 @@ import { renderFicha } from "./ui/ficha.js";
 import { renderSupervisor } from "./ui/supervisor.js";
 import { renderEnProduccion } from "./ui/en-produccion.js";
 import { getAllActiveSkus, syncEnProduccionLive } from "./ui/smed.js";
+import {
+  getActiveSupervisor,
+  isSupervisorSelected,
+  formatSupervisorLabel,
+  openTurnoSelectorModal
+} from "./ui/turno-supervisor.js";
 import { closeAllModals, hasOpenModal } from "./ui/modal.js";
 import { skeletonCatalog, skeletonFicha, errorBox } from "./ui/skeleton.js";
 import { openGlobalSearch, bindGlobalSearchHotkeys } from "./ui/buscador.js";
@@ -213,8 +219,42 @@ window.addEventListener("fp:production-changed", () => {
   updateEnProdBadge();
   if (currentId === "en-produccion") {
     renderEnProduccion(FICHAS);
+  } else if (currentId === "supervisor") {
+    renderSupervisor(FICHAS);
   }
 });
+
+const turnoSupBtn = $("#btn-turno-sup");
+const turnoSupLbl = $("#turno-sup-lbl");
+
+function updateTurnoSupUi() {
+  const sup = getActiveSupervisor();
+  const isSup = isSupervisorSelected();
+  if (turnoSupLbl) {
+    turnoSupLbl.textContent = formatSupervisorLabel(sup);
+  }
+  if (turnoSupBtn) {
+    turnoSupBtn.classList.toggle("is-set", isSup);
+    turnoSupBtn.classList.toggle("is-operador", sup === "operador");
+    turnoSupBtn.setAttribute(
+      "aria-label",
+      sup ? `Turno actual: ${formatSupervisorLabel(sup)}. Toca para cambiar.` : "Elegir supervisor de turno"
+    );
+  }
+}
+
+turnoSupBtn?.addEventListener("click", () => {
+  openTurnoSelectorModal({ dismissible: true });
+});
+
+window.addEventListener("fp:supervisor-changed", () => {
+  updateTurnoSupUi();
+  if (currentId === "supervisor") {
+    renderSupervisor(FICHAS);
+  }
+});
+
+updateTurnoSupUi();
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
@@ -347,6 +387,13 @@ async function init() {
       .catch(() => {});
     route();
     schedulePrefetchHmi();
+    if (getActiveSupervisor() === null) {
+      setTimeout(() => {
+        if (getActiveSupervisor() === null && !hasOpenModal()) {
+          openTurnoSelectorModal({ dismissible: true });
+        }
+      }, 180);
+    }
   } catch (err) {
     $("#app").innerHTML = errorBox("No se pudieron cargar las recetas desde Google Sheets. Verifica tu conexión o publicación CSV.", "sk-retry");
     $("#sk-retry").addEventListener("click", init);

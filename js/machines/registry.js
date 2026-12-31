@@ -279,30 +279,21 @@ export function getMachineFormSections(layout) {
       });
       sec.zones.forEach((z) => {
         if (z.onKey) fields.push({ key: z.onKey, label: `${z.label} Estado`, type: "bool" });
-        fields.push(
-          { key: z.consignaKey, label: `${z.label} Consigna °C`, type: "num" },
-          { key: z.actualKey, label: `${z.label} Actual °C`, type: "num" }
-        );
+        fields.push({ key: z.consignaKey, label: `${z.label} SET °C`, type: "num" });
       });
       (sec.switches || []).forEach((sw) => {
         fields.push({ key: sw.key, label: sw.label, type: "bool" });
       });
       (sec.extras || []).forEach((ex) => {
         if (ex.consignaKey) {
-          fields.push(
-            { key: ex.consignaKey, label: ex.formLabelC || `${ex.label} Consigna`, type: "num" },
-            { key: ex.actualKey, label: ex.formLabelA || `${ex.label} Actual`, type: "num" }
-          );
+          fields.push({ key: ex.consignaKey, label: ex.formLabelC || `${ex.label} SET`, type: "num" });
         } else if (ex.key) {
           fields.push({ key: ex.key, label: ex.formLabel || ex.label, type: "num" });
         }
       });
     } else if (sec.type === "temps-pet") {
       sec.zones.forEach((z) => {
-        fields.push(
-          { key: z.actualKey, label: `${z.label} · PV (°C)`, type: "num" },
-          { key: z.consignaKey, label: `${z.label} · SV (°C)`, type: "num" }
-        );
+        fields.push({ key: z.consignaKey, label: `${z.label} · SET (°C)`, type: "num" });
       });
       if (sec.transducer) {
         fields.push({ key: sec.transducer.key, label: "Transducer", type: "num" });

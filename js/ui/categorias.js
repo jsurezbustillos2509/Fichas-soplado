@@ -199,20 +199,20 @@ export function renderCategorias(fichas) {
           <line x1="130" y1="112" x2="176" y2="68" stroke="#FACC15" stroke-width="5" stroke-linecap="round"/>
           <circle cx="130" cy="112" r="9" fill="#FACC15" stroke="#0B111A" stroke-width="2"/>
           <rect x="86" y="124" width="88" height="16" rx="3" fill="#1E293B" stroke="#475569" stroke-width="1"/>
-          <text x="130" y="135" fill="#F8FAFC" font-size="9" font-weight="700" text-anchor="middle" font-family="monospace">OEE · PAROS</text>
+          <text x="130" y="135" fill="#F8FAFC" font-size="9" font-weight="700" text-anchor="middle" font-family="monospace">EFICIENCIA</text>
         </svg>
       </div>
       <div class="cat-foot">
         <div class="cat-info">
           <div class="cat-title-row">
-            <h2>Tablero Supervisor · OEE, Paros y Mermas</h2>
+            <h2>Panel Supervisor · Eficiencia y Producción</h2>
             <span class="cat-count">En vivo</span>
           </div>
-          <p class="cat-sub">Disponibilidad, rendimiento, calidad, Pareto de paros, mermas e historial de turnos con sincronización a Sheets.</p>
+          <p class="cat-sub">Seguimiento rápido multi-máquina de bolsas hechas vs. meta estándar por turno (Denar · Fabricio · Jaime).</p>
           <div class="cat-machines">
-            <span class="chip-mini">OEE Global</span>
-            <span class="chip-mini">Pareto Paros</span>
-            <span class="chip-mini">Mermas</span>
+            <span class="chip-mini">Eficiencia</span>
+            <span class="chip-mini">Multi-máquina</span>
+            <span class="chip-mini">Denar · Fabricio · Jaime</span>
           </div>
         </div>
         <span class="cat-arrow" aria-hidden="true">→</span>

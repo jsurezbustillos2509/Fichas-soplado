@@ -9,7 +9,6 @@ import { saveImage } from "./exportar.js";
 import { openEditSkuFlow, openCloneSkuFlow } from "./nuevo-sku.js";
 import { openModal, closeModal } from "./modal.js";
 import {
-  openSmedModal,
   isActiveSku,
   getActiveSkuForMachine,
   toggleEnProduccion,
@@ -84,7 +83,6 @@ export function renderFicha(f, hmiRow, allFichas = []) {
     <div class="nav ficha-nav" data-nav data-no-export="true">
       <button class="btn" id="back" type="button">← Catálogo</button>
       <span class="sp"></span>
-      <button class="btn ghost-line" id="btn-smed" type="button" title="Comparar y ejecutar cambio de formato SMED">Cambio formato (SMED)</button>
       <button class="btn ghost-line" id="clone-sku" type="button" title="Duplicar esta ficha con otro SKU">Clonar</button>
       <button class="btn" id="edit-sku" type="button">Editar</button>
       <button class="btn" id="copy" type="button">Copiar link</button>
@@ -258,10 +256,6 @@ export function renderFicha(f, hmiRow, allFichas = []) {
       activeBadge.disabled = false;
       activeBadge.classList.remove("is-busy");
     }
-  });
-
-  $("#btn-smed")?.addEventListener("click", () => {
-    openSmedModal(f, hmiRow, allFichas);
   });
 
   $("#back").addEventListener("click", () => {

@@ -13,6 +13,7 @@ const CONFIG = {
   HOJA_RECETAS: "Recetas",
   HOJA_HISTORIAL: "HISTORIAL_CAMBIOS",
   HOJA_TURNOS: "TURNOS",
+  HOJA_CICLOS: "CICLOS_MEDIDOS",
   HOJAS_HMI: {
     "qcm-75-1": "QCM-75-1",
     "qcm-75":   "QCM-75",
@@ -38,7 +39,12 @@ const CONFIG = {
   TURNOS_HEADERS: [
     "timestamp", "fecha", "turno_horas", "maquina", "layout", "sku",
     "disponibilidad_pct", "rendimiento_pct", "calidad_pct", "oee_pct",
-    "paro_min", "merma_unid", "bolsas_ok", "actor_rol", "detalle_json"
+    "paro_min", "merma_unid", "bolsas_ok", "actor_rol", "detalle_json",
+    "supervisor", "bolsas_meta", "eficiencia_pct"
+  ],
+  CICLOS_HEADERS: [
+    "key", "id", "layout", "maquina", "sku",
+    "ciclo_medido", "vueltas", "descartadas", "timestamp"
   ],
   AUTH_PROPS: {
     salt: "AUTH_SALT",
@@ -61,10 +67,10 @@ const IMAGE_FILENAME_REGEX = /^[^/\\?#\x00-\x1f]+\.(?:jpe?g|png|webp)$/i;
 const LONG_TEXT_FIELDS = new Set(["leyenda", "observaciones", "detalle_json"]);
 
 const CAMPOS_TEXTO = new Set([
-  "id", "legacy_id", "layout", "sku", "desc", "maquina", "hmi", "cicloTipo",
+  "id", "legacy_id", "key", "layout", "sku", "desc", "maquina", "hmi", "cicloTipo",
   "bolsasPeriodo", "foto", "fecha", "version", "version_prev", "version_new",
   "prioridad", "leyenda", "observaciones", "timestamp", "actor_rol", "action",
-  "changes_json", "detalle_json",
+  "changes_json", "detalle_json", "supervisor",
   "mp1_nombre", "mp1_codigo", "mp2_nombre", "mp2_codigo",
   "master_nombre", "master_codigo", "manga_estado", "manga_nota",
   "agujas_L_casquillo", "agujas_L_cuchilla", "agujas_L_cuello",
@@ -79,7 +85,21 @@ const CAMPOS_BOOL = new Set([
   "calef_cuchilla", "calef_turbina_1", "calef_turbina_2", "calef_turbina_3"
 ]);
 
-const ALLOWED_ACTIONS = new Set(["auth", "set_en_produccion", "create", "update", "archive", "log_turno"]);
+const ALLOWED_SUPERVISORS = {
+  denar: "Denar",
+  fabricio: "Fabricio",
+  jaime: "Jaime"
+};
+
+function normalizeSupervisor_(raw) {
+  const key = String(raw === null || raw === undefined ? "" : raw).trim().toLowerCase();
+  return ALLOWED_SUPERVISORS[key] || "";
+}
+
+const ALLOWED_ACTIONS = new Set([
+  "auth", "set_en_produccion", "save_ciclo_medido", "clear_ciclo_medido",
+  "create", "update", "archive", "log_turno"
+]);
 
 const ROLE_PERMISSIONS = {
   admin: new Set(["create", "update", "archive", "log_turno"]),
@@ -98,6 +118,40 @@ function doGet(e) {
     return jsonOut_({
       ok: true,
       activeByLayout: activeByLayout,
+      updatedAt: new Date().toISOString()
+    });
+  }
+  if (action === "ciclos_medidos") {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const maps = readCiclosMedidosMaps_(ss);
+    return jsonOut_({
+      ok: true,
+      ciclosByKey: maps.ciclosByKey,
+      ciclosById: maps.ciclosById,
+      updatedAt: new Date().toISOString()
+    });
+  }
+  if (action === "turnos") {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetTurnos = getSheetByNameInsensitive_(ss, CONFIG.HOJA_TURNOS);
+    const turnos = [];
+    if (sheetTurnos) {
+      const lastRow = sheetTurnos.getLastRow();
+      const lastCol = sheetTurnos.getLastColumn();
+      if (lastRow >= 2 && lastCol >= 1) {
+        const headers = sheetTurnos.getRange(1, 1, 1, lastCol).getValues()[0];
+        const totalRows = lastRow - 1;
+        const limit = Math.min(totalRows, 60);
+        const startRow = lastRow - limit + 1;
+        const rows = sheetTurnos.getRange(startRow, 1, limit, lastCol).getValues();
+        for (let i = rows.length - 1; i >= 0; i--) {
+          turnos.push(rowArrayToObject_(headers, rows[i]));
+        }
+      }
+    }
+    return jsonOut_({
+      ok: true,
+      turnos: turnos,
       updatedAt: new Date().toISOString()
     });
   }
@@ -335,6 +389,16 @@ function doPost(e) {
       return handleSetEnProduccion_(ss, payload, hoy);
     }
 
+    if (action === "save_ciclo_medido") {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      return handleSaveCicloMedido_(ss, payload);
+    }
+
+    if (action === "clear_ciclo_medido") {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      return handleClearCicloMedido_(ss, payload);
+    }
+
     const auth = verifySession_(payload);
     if (!auth.ok) {
       return jsonOut_({ ok: false, error: auth.error, message: auth.message });
@@ -498,6 +562,186 @@ function handleSetEnProduccion_(ss, payload, hoy) {
     en_produccion: nextFlag,
     replaced: replaced,
     activeByLayout: activeByLayout
+  });
+}
+
+function buildCicloKey_(layout, sku) {
+  return String(layout || "").trim().toLowerCase() + "::" + String(sku || "").trim().toLowerCase();
+}
+
+function readCiclosMedidosMaps_(ss) {
+  const ciclosByKey = {};
+  const ciclosById = {};
+  const sheet = getSheetByNameInsensitive_(ss, CONFIG.HOJA_CICLOS);
+  if (!sheet) {
+    return { ciclosByKey: ciclosByKey, ciclosById: ciclosById };
+  }
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) {
+    return { ciclosByKey: ciclosByKey, ciclosById: ciclosById };
+  }
+
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  const rows = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    const obj = rowArrayToObject_(headers, rows[i]);
+    const layout = String(obj.layout || "").trim().toLowerCase();
+    const sku = String(obj.sku || "").trim();
+    const key = String(obj.key || "").trim().toLowerCase() || (layout && sku ? buildCicloKey_(layout, sku) : "");
+    const id = String(obj.id || "").trim();
+    const rawCiclo = Number(obj.ciclo_medido);
+    if (!key || !Number.isFinite(rawCiclo) || rawCiclo <= 0) continue;
+    const rawVueltas = Number(obj.vueltas);
+    const rawDescartadas = Number(obj.descartadas);
+    const entry = {
+      key: key,
+      id: id,
+      layout: layout,
+      maquina: String(obj.maquina || "").trim(),
+      sku: sku,
+      ciclo_medido: Math.round(rawCiclo * 10) / 10,
+      vueltas: Number.isFinite(rawVueltas) && rawVueltas > 0 ? rawVueltas : 1,
+      descartadas: Number.isFinite(rawDescartadas) && rawDescartadas >= 0 ? rawDescartadas : 0,
+      timestamp: String(obj.timestamp || "").trim()
+    };
+    ciclosByKey[key] = entry;
+    if (id) {
+      ciclosById[id] = entry;
+    }
+  }
+  return { ciclosByKey: ciclosByKey, ciclosById: ciclosById };
+}
+
+function handleSaveCicloMedido_(ss, payload) {
+  const src = payload && typeof payload === "object" ? payload : {};
+  const id = String(src.id || "").trim();
+  const layout = String(src.layout || "").trim().toLowerCase();
+  const maquina = String(src.maquina || "").trim();
+  const sku = validateSku_(src.sku);
+
+  if (!layout || !CONFIG.HOJAS_HMI[layout]) {
+    return jsonOut_({
+      ok: false,
+      error: "INVALID_MACHINE",
+      message: "Máquina no válida: " + layout
+    });
+  }
+
+  const rawCiclo = Number(String(src.ciclo_medido !== undefined && src.ciclo_medido !== null ? src.ciclo_medido : "").replace(",", "."));
+  if (!Number.isFinite(rawCiclo) || rawCiclo <= 0) {
+    return jsonOut_({
+      ok: false,
+      error: "INVALID_VALUE",
+      message: "El ciclo medido debe ser un número positivo."
+    });
+  }
+
+  const cicloMedido = Math.round(rawCiclo * 10) / 10;
+  const rawVueltas = Number(src.vueltas);
+  const vueltas = Number.isFinite(rawVueltas) && rawVueltas > 0 ? Math.round(rawVueltas) : 1;
+  const rawDescartadas = Number(src.descartadas);
+  const descartadas = Number.isFinite(rawDescartadas) && rawDescartadas >= 0 ? Math.round(rawDescartadas) : 0;
+
+  const key = buildCicloKey_(layout, sku);
+  const timestamp = new Date().toISOString();
+
+  const sheet = getOrCreateSheet_(ss, CONFIG.HOJA_CICLOS, CONFIG.CICLOS_HEADERS);
+  ensureHeaders_(sheet, CONFIG.CICLOS_HEADERS);
+
+  const entry = {
+    key: key,
+    id: id,
+    layout: layout,
+    maquina: maquina,
+    sku: sku,
+    ciclo_medido: cicloMedido,
+    vueltas: vueltas,
+    descartadas: descartadas,
+    timestamp: timestamp
+  };
+
+  const built = buildRowFromHeaders_(sheet, entry, null);
+
+  const matchingRows = [];
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  if (lastRow >= 2 && lastCol >= 1) {
+    const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    const allRows = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    const skuLower = sku.toLowerCase();
+    for (let i = 0; i < allRows.length; i++) {
+      const obj = rowArrayToObject_(headers, allRows[i]);
+      const rKey = String(obj.key || "").trim().toLowerCase();
+      const rLay = String(obj.layout || "").trim().toLowerCase();
+      const rSku = String(obj.sku || "").trim().toLowerCase();
+      if (rKey === key || (rLay === layout && rSku === skuLower)) {
+        matchingRows.push(i + 2);
+      }
+    }
+  }
+
+  if (matchingRows.length > 0) {
+    // Sobrescribir la primera coincidencia y borrar duplicados de abajo hacia arriba
+    for (let j = matchingRows.length - 1; j >= 1; j--) {
+      sheet.deleteRow(matchingRows[j]);
+    }
+    writeRowWithFormats_(sheet, matchingRows[0], built.headers, built.values);
+  } else {
+    appendCleanRow_(sheet, built.headers, built.values);
+  }
+
+  const maps = readCiclosMedidosMaps_(ss);
+  return jsonOut_({
+    ok: true,
+    mode: "save_ciclo_medido",
+    entry: entry,
+    ciclosByKey: maps.ciclosByKey,
+    ciclosById: maps.ciclosById
+  });
+}
+
+function handleClearCicloMedido_(ss, payload) {
+  const src = payload && typeof payload === "object" ? payload : {};
+  const id = String(src.id || "").trim();
+  const layout = String(src.layout || "").trim().toLowerCase();
+  const skuRaw = String(src.sku || "").trim();
+  const targetKey = layout && skuRaw ? buildCicloKey_(layout, skuRaw) : "";
+  const idLower = id.toLowerCase();
+
+  let deletedCount = 0;
+  const sheet = getSheetByNameInsensitive_(ss, CONFIG.HOJA_CICLOS);
+  if (sheet) {
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow >= 2 && lastCol >= 1 && (targetKey || idLower)) {
+      const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+      const allRows = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+      const toDelete = [];
+      for (let i = 0; i < allRows.length; i++) {
+        const obj = rowArrayToObject_(headers, allRows[i]);
+        const rKey = String(obj.key || "").trim().toLowerCase();
+        const rId = String(obj.id || "").trim().toLowerCase();
+        const matchKey = targetKey && rKey === targetKey;
+        const matchId = idLower && rId === idLower;
+        if (matchKey || matchId) {
+          toDelete.push(i + 2);
+        }
+      }
+      for (let j = toDelete.length - 1; j >= 0; j--) {
+        sheet.deleteRow(toDelete[j]);
+        deletedCount++;
+      }
+    }
+  }
+
+  const maps = readCiclosMedidosMaps_(ss);
+  return jsonOut_({
+    ok: true,
+    mode: "clear_ciclo_medido",
+    deleted: deletedCount > 0,
+    ciclosByKey: maps.ciclosByKey,
+    ciclosById: maps.ciclosById
   });
 }
 
@@ -763,62 +1007,110 @@ function handleArchive_(ss, payload, actorRole, hoy) {
 }
 
 function handleLogTurno_(ss, payload, actorRole, hoy) {
-  const src = payload.turno && typeof payload.turno === "object" ? payload.turno : payload;
-  const turnoData = Object.assign({}, src);
-  validateTextLengths_(turnoData);
+  const isBatch = Array.isArray(payload.turnos);
+  const rawList = isBatch
+    ? payload.turnos
+    : [payload.turno && typeof payload.turno === "object" ? payload.turno : payload];
 
-  const sku = String(turnoData.sku || "").trim();
-  if (sku) validateSku_(sku);
-
-  const layout = String(turnoData.layout || "").trim().toLowerCase();
-  if (layout && !CONFIG.HOJAS_HMI[layout]) {
-    return jsonOut_({ ok: false, error: "INVALID_MACHINE", message: "Máquina no válida: " + layout });
+  if (isBatch && rawList.length === 0) {
+    return jsonOut_({
+      ok: false,
+      error: "EMPTY_TURNOS",
+      message: "No se recibieron registros de turno para guardar."
+    });
   }
 
-  const detalleRaw = turnoData.detalle_json !== undefined
-    ? (typeof turnoData.detalle_json === "string"
-        ? turnoData.detalle_json
-        : JSON.stringify(turnoData.detalle_json))
-    : "";
-  if (detalleRaw.length > CONFIG.MAX_LONG_TEXT_LEN) {
-    throw makeCodedError_(
-      "INVALID_LENGTH",
-      "El campo detalle_json excede el máximo de " + CONFIG.MAX_LONG_TEXT_LEN + " caracteres."
-    );
+  const timestamp = new Date().toISOString();
+  const normalizedRows = [];
+
+  for (let i = 0; i < rawList.length; i++) {
+    const src = rawList[i] && typeof rawList[i] === "object" ? rawList[i] : {};
+    const turnoData = Object.assign({}, src);
+    validateTextLengths_(turnoData);
+
+    const rawSupervisor = String(turnoData.supervisor !== undefined && turnoData.supervisor !== null ? turnoData.supervisor : "").trim();
+    let supervisor = "";
+    if (isBatch || rawSupervisor) {
+      if (actorRole !== "admin" && actorRole !== "supervisor") {
+        return jsonOut_({
+          ok: false,
+          error: "FORBIDDEN",
+          message: "El rol '" + actorRole + "' no tiene permiso para registrar producción de supervisor."
+        });
+      }
+      supervisor = normalizeSupervisor_(rawSupervisor);
+      if (!supervisor) {
+        return jsonOut_({
+          ok: false,
+          error: "INVALID_SUPERVISOR",
+          message: "Supervisor no válido. Usa Denar, Fabricio o Jaime."
+        });
+      }
+    }
+
+    const sku = String(turnoData.sku || "").trim();
+    if (sku) validateSku_(sku);
+
+    const layout = String(turnoData.layout || "").trim().toLowerCase();
+    if (layout && !CONFIG.HOJAS_HMI[layout]) {
+      return jsonOut_({ ok: false, error: "INVALID_MACHINE", message: "Máquina no válida: " + layout });
+    }
+
+    const detalleRaw = turnoData.detalle_json !== undefined
+      ? (typeof turnoData.detalle_json === "string"
+          ? turnoData.detalle_json
+          : JSON.stringify(turnoData.detalle_json))
+      : "";
+    if (detalleRaw.length > CONFIG.MAX_LONG_TEXT_LEN) {
+      throw makeCodedError_(
+        "INVALID_LENGTH",
+        "El campo detalle_json excede el máximo de " + CONFIG.MAX_LONG_TEXT_LEN + " caracteres."
+      );
+    }
+
+    normalizedRows.push({
+      timestamp: timestamp,
+      fecha: String(turnoData.fecha || hoy).trim(),
+      turno_horas: turnoData.turno_horas,
+      maquina: turnoData.maquina || "",
+      layout: layout,
+      sku: sku,
+      disponibilidad_pct: turnoData.disponibilidad_pct,
+      rendimiento_pct: turnoData.rendimiento_pct,
+      calidad_pct: turnoData.calidad_pct,
+      oee_pct: turnoData.oee_pct,
+      paro_min: turnoData.paro_min,
+      merma_unid: turnoData.merma_unid,
+      bolsas_ok: turnoData.bolsas_ok,
+      actor_rol: actorRole,
+      detalle_json: detalleRaw,
+      supervisor: supervisor,
+      bolsas_meta: turnoData.bolsas_meta,
+      eficiencia_pct: turnoData.eficiencia_pct
+    });
   }
 
   const sheetTurnos = getOrCreateSheet_(ss, CONFIG.HOJA_TURNOS, CONFIG.TURNOS_HEADERS);
   ensureHeaders_(sheetTurnos, CONFIG.TURNOS_HEADERS);
 
-  const timestamp = new Date().toISOString();
-  const rowObj = {
-    timestamp: timestamp,
-    fecha: String(turnoData.fecha || hoy).trim(),
-    turno_horas: turnoData.turno_horas,
-    maquina: turnoData.maquina || "",
-    layout: layout,
-    sku: sku,
-    disponibilidad_pct: turnoData.disponibilidad_pct,
-    rendimiento_pct: turnoData.rendimiento_pct,
-    calidad_pct: turnoData.calidad_pct,
-    oee_pct: turnoData.oee_pct,
-    paro_min: turnoData.paro_min,
-    merma_unid: turnoData.merma_unid,
-    bolsas_ok: turnoData.bolsas_ok,
-    actor_rol: actorRole,
-    detalle_json: detalleRaw
-  };
-
-  const built = buildRowFromHeaders_(sheetTurnos, rowObj, null);
-  appendCleanRow_(sheetTurnos, built.headers, built.values);
+  const saved = [];
+  for (let i = 0; i < normalizedRows.length; i++) {
+    const rowObj = normalizedRows[i];
+    const built = buildRowFromHeaders_(sheetTurnos, rowObj, null);
+    appendCleanRow_(sheetTurnos, built.headers, built.values);
+    saved.push(rowObj);
+  }
 
   return jsonOut_({
     ok: true,
     mode: "log_turno",
+    count: saved.length,
     timestamp: timestamp,
     actor_rol: actorRole,
-    sku: sku,
-    layout: layout
+    sku: saved[0].sku,
+    layout: saved[0].layout,
+    supervisor: saved[0].supervisor || "",
+    items: saved
   });
 }
 
