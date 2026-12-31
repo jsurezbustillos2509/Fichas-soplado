@@ -1367,11 +1367,220 @@
     word-break: break-word;
   }
 
+  /* Selector de turno / supervisor en topbar y modal */
+  .turno-sup-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    font-weight: 600;
+    white-space: nowrap;
+    transition: transform 0.14s ease, border-color 0.18s ease, background 0.18s ease;
+  }
+  .turno-sup-btn:active {
+    transform: scale(0.96);
+  }
+  .turno-sup-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--steel);
+    flex-shrink: 0;
+  }
+  .turno-sup-btn.is-set {
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong));
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  }
+  .turno-sup-btn.is-set .turno-sup-dot {
+    background: var(--ok, #10b981);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok, #10b981) 24%, transparent);
+  }
+  .turno-sup-btn.is-operador .turno-sup-dot {
+    background: var(--accent-2, #0284c7);
+  }
+
+  .turno-sup-modal {
+    max-width: 460px;
+    width: calc(100% - 24px);
+    padding: 20px;
+    animation: turnoPop 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes turnoPop {
+    from { opacity: 0; transform: translateY(10px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .turno-sup-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .turno-sup-head h3 {
+    margin: 4px 0 4px;
+    font-size: 1.35rem;
+    line-height: 1.15;
+  }
+  .turno-sup-sub {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+    line-height: 1.35;
+  }
+  .turno-sup-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .turno-sup-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 14px 16px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line-strong);
+    background: var(--panel-2);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    transition: transform 0.14s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+    animation: turnoCardIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms) both;
+  }
+  @keyframes turnoCardIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .turno-sup-card:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+    transform: translateY(-1px);
+  }
+  .turno-sup-card:active {
+    transform: scale(0.985);
+  }
+  .turno-sup-card.is-active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  .turno-sup-avatar {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--ink);
+    color: var(--accent, #facc15);
+    font-family: var(--font-display, inherit);
+    font-size: 1.35rem;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .turno-sup-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .turno-sup-meta b {
+    font-size: 1.1rem;
+    line-height: 1.15;
+  }
+  .turno-sup-meta small {
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+  }
+  .turno-sup-check {
+    font-family: var(--font-data);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--steel);
+  }
+  .turno-sup-card.is-active .turno-sup-check {
+    color: var(--ok, #10b981);
+  }
+  .turno-sup-foot {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--line-strong);
+    display: flex;
+    justify-content: center;
+  }
+  .turno-sup-op-btn {
+    width: 100%;
+    justify-content: center;
+    font-size: 0.9rem;
+    color: var(--ink);
+    background: var(--panel-2);
+    border-color: var(--line-strong);
+  }
+  .turno-sup-op-btn.is-active {
+    border-color: var(--ink);
+    color: var(--ink);
+    background: var(--panel-2);
+  }
+
+  /* Indicador de sincronización compartida en cronómetro */
+  .andon-shared-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 6px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ok, #10b981) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ok, #10b981) 38%, transparent);
+    color: var(--ok, #059669);
+    font-family: var(--font-data);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    vertical-align: middle;
+  }
+
+  /* Modal inline de PIN en panel supervisor */
+  .sup-pin-card {
+    max-width: 390px;
+    width: calc(100% - 24px);
+    padding: 20px;
+    animation: turnoPop 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .sup-pin-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sup-pin-err {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--alert, #ef4444) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--alert, #ef4444) 38%, transparent);
+    color: var(--alert, #dc2626);
+    font-size: 0.86rem;
+    font-weight: 600;
+  }
+  .sup-pin-acts {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .live-dot-sm,
     .nav-live-btn.has-active .live-dot-sm,
-    .active-sku-badge.is-active {
+    .active-sku-badge.is-active,
+    .turno-sup-modal,
+    .turno-sup-card,
+    .sup-pin-card {
       animation: none !important;
+      transition: none !important;
     }
   }
 }

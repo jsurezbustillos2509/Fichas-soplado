@@ -291,3 +291,106 @@ export async function fetchEnProduccionLive() {
     if (timer) clearTimeout(timer);
   }
 }
+
+export async function saveCicloMedidoInSheets({ id, layout, maquina, sku, ciclo_medido, vueltas, descartadas }) {
+  // Sin buildAuthPayload: cualquier operario puede medir y guardar sin PIN
+  const data = await postAppsScript({
+    action: "save_ciclo_medido",
+    id: String(id || "").trim(),
+    layout: String(layout || "").trim().toLowerCase(),
+    maquina: String(maquina || "").trim(),
+    sku: String(sku || "").trim(),
+    ciclo_medido: Number(ciclo_medido),
+    vueltas: vueltas !== undefined && vueltas !== null ? Number(vueltas) : 1,
+    descartadas: descartadas !== undefined && descartadas !== null ? Number(descartadas) : 0
+  });
+  if (!data || !data.ok) {
+    throw toBackendError(data);
+  }
+  return data;
+}
+
+export async function clearCicloMedidoInSheets({ id, layout, sku }) {
+  // Sin buildAuthPayload: limpieza pública sin PIN
+  const data = await postAppsScript({
+    action: "clear_ciclo_medido",
+    id: String(id || "").trim(),
+    layout: String(layout || "").trim().toLowerCase(),
+    sku: String(sku || "").trim()
+  });
+  if (!data || !data.ok) {
+    throw toBackendError(data);
+  }
+  return data;
+}
+
+export async function fetchCiclosMedidosLive() {
+  if (!URL_GUARDAR_SKU || URL_GUARDAR_SKU.includes("PEGA_AQUI")) {
+    return null;
+  }
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+
+  try {
+    const sep = URL_GUARDAR_SKU.includes("?") ? "&" : "?";
+    const res = await fetch(`${URL_GUARDAR_SKU}${sep}action=ciclos_medidos`, {
+      method: "GET",
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.ok) return null;
+    return {
+      ciclosByKey: data.ciclosByKey && typeof data.ciclosByKey === "object" ? data.ciclosByKey : {},
+      ciclosById: data.ciclosById && typeof data.ciclosById === "object" ? data.ciclosById : {},
+      updatedAt: data.updatedAt || null
+    };
+  } catch (err) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function fetchTurnosLive() {
+  if (!URL_GUARDAR_SKU || URL_GUARDAR_SKU.includes("PEGA_AQUI")) {
+    return null;
+  }
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+
+  try {
+    const sep = URL_GUARDAR_SKU.includes("?") ? "&" : "?";
+    const res = await fetch(`${URL_GUARDAR_SKU}${sep}action=turnos`, {
+      method: "GET",
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.ok || !Array.isArray(data.turnos)) {
+      return null;
+    }
+    return {
+      turnos: data.turnos,
+      updatedAt: data.updatedAt || null
+    };
+  } catch (err) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function saveSupervisorProduccionBatch(turnosArray) {
+  const payload = buildAuthPayload({
+    action: "log_turno",
+    turnos: Array.isArray(turnosArray) ? turnosArray : []
+  });
+  const data = await postAppsScript(payload);
+  if (!data || !data.ok) {
+    throw toBackendError(data);
+  }
+  return data;
+}

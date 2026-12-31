@@ -543,3 +543,233 @@ test("Code.gs: set_en_produccion sin PIN (exclusividad + desmarcado), doGet(?act
   assert.equal(missing.ok, false);
   assert.equal(missing.error, "NOT_FOUND");
 });
+
+test("Code.gs: save_ciclo_medido y clear_ciclo_medido sin PIN (1 fila por máquina+SKU) y doGet(?action=ciclos_medidos)", () => {
+  const env = createCodeGsEnv();
+
+  // Validaciones básicas
+  const badMachine = env.post({
+    action: "save_ciclo_medido",
+    id: "sku-500128-001--unknown",
+    layout: "no-existe",
+    maquina: "X",
+    sku: "500128.001",
+    ciclo_medido: 18.2
+  });
+  assert.equal(badMachine.ok, false);
+  assert.equal(badMachine.error, "INVALID_MACHINE");
+
+  const badValue = env.post({
+    action: "save_ciclo_medido",
+    id: "sku-500128-001--qcm-75-1",
+    layout: "qcm-75-1",
+    maquina: "QCM-75-1",
+    sku: "500128.001",
+    ciclo_medido: 0
+  });
+  assert.equal(badValue.ok, false);
+  assert.equal(badValue.error, "INVALID_VALUE");
+
+  // Crear ciclo sin PIN
+  const saved1 = env.post({
+    action: "save_ciclo_medido",
+    id: "sku-500128-001--qcm-75-1",
+    layout: "qcm-75-1",
+    maquina: "QCM-75-1",
+    sku: "500128.001",
+    ciclo_medido: 18.34,
+    vueltas: 5,
+    descartadas: 1
+  });
+  assert.equal(saved1.ok, true);
+  assert.equal(saved1.mode, "save_ciclo_medido");
+  assert.equal(saved1.entry.key, "qcm-75-1::500128.001");
+  assert.equal(saved1.entry.ciclo_medido, 18.3);
+  assert.equal(saved1.entry.vueltas, 5);
+  assert.equal(saved1.entry.descartadas, 1);
+
+  const ciclosSheet = env.sheets.get("CICLOS_MEDIDOS");
+  assert.ok(ciclosSheet, "CICLOS_MEDIDOS debe crearse automáticamente");
+  assert.equal(ciclosSheet.getLastRow(), 2);
+
+  // Sobrescribir el mismo (layout, sku) sin duplicar filas
+  const saved2 = env.post({
+    action: "save_ciclo_medido",
+    id: "sku-500128-001--qcm-75-1",
+    layout: "QCM-75-1",
+    maquina: "QCM-75-1",
+    sku: "500128.001",
+    ciclo_medido: 19.06,
+    vueltas: 8,
+    descartadas: 2
+  });
+  assert.equal(saved2.ok, true);
+  assert.equal(saved2.entry.ciclo_medido, 19.1);
+  assert.equal(ciclosSheet.getLastRow(), 2, "Debe existir estrictamente 1 fila por máquina+SKU");
+  assert.equal(ciclosSheet.rowAsObject(2).ciclo_medido, 19.1);
+  assert.equal(ciclosSheet.rowAsObject(2).vueltas, 8);
+
+  // Otro SKU en la misma máquina agrega una segunda fila
+  const savedOther = env.post({
+    action: "save_ciclo_medido",
+    id: "sku-500128-002--qcm-75-1",
+    layout: "qcm-75-1",
+    maquina: "QCM-75-1",
+    sku: "500128.002",
+    ciclo_medido: 22.5
+  });
+  assert.equal(savedOther.ok, true);
+  assert.equal(ciclosSheet.getLastRow(), 3);
+
+  // doGet(?action=ciclos_medidos)
+  const live = env.get({ parameter: { action: "ciclos_medidos" } });
+  assert.equal(live.ok, true);
+  assert.equal(live.ciclosByKey["qcm-75-1::500128.001"]?.ciclo_medido, 19.1);
+  assert.equal(live.ciclosByKey["qcm-75-1::500128.002"]?.ciclo_medido, 22.5);
+  assert.equal(live.ciclosById["sku-500128-001--qcm-75-1"]?.vueltas, 8);
+  assert.ok(live.updatedAt);
+
+  // clear_ciclo_medido sin PIN elimina la fila limpiamente
+  const cleared = env.post({
+    action: "clear_ciclo_medido",
+    id: "sku-500128-001--qcm-75-1",
+    layout: "qcm-75-1",
+    sku: "500128.001"
+  });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.mode, "clear_ciclo_medido");
+  assert.equal(cleared.deleted, true);
+  assert.equal(ciclosSheet.getLastRow(), 2);
+  assert.equal(cleared.ciclosByKey["qcm-75-1::500128.001"], undefined);
+  assert.equal(cleared.ciclosByKey["qcm-75-1::500128.002"]?.ciclo_medido, 22.5);
+});
+
+test("Code.gs: log_turno batch para supervisores (RBAC, validación) y doGet(?action=turnos) newest-first", () => {
+  const env = createCodeGsEnv();
+  env.sandbox.setupAuthPins("9991", "8882", "7773");
+  const authSup = env.post({ action: "auth", pin: "8882" });
+  const authMol = env.post({ action: "auth", pin: "7773" });
+
+  // Molinero no puede guardar producción de supervisor (batch ni con supervisor)
+  const molBatch = env.post({
+    action: "log_turno",
+    token: authMol.token,
+    turnos: [
+      {
+        fecha: "2026-12-30",
+        turno_horas: 7.2,
+        maquina: "QCM-75-1",
+        layout: "qcm-75-1",
+        sku: "500128.001",
+        bolsas_ok: 40,
+        bolsas_meta: 50,
+        eficiencia_pct: 80,
+        supervisor: "Denar"
+      }
+    ]
+  });
+  assert.equal(molBatch.ok, false);
+  assert.equal(molBatch.error, "FORBIDDEN");
+
+  const molSingleWithSup = env.post({
+    action: "log_turno",
+    token: authMol.token,
+    turno: {
+      fecha: "2026-12-30",
+      turno_horas: 7.2,
+      maquina: "QCM-75-1",
+      layout: "qcm-75-1",
+      sku: "500128.001",
+      bolsas_ok: 40,
+      supervisor: "Denar"
+    }
+  });
+  assert.equal(molSingleWithSup.ok, false);
+  assert.equal(molSingleWithSup.error, "FORBIDDEN");
+
+  // Supervisor inválido rechazado sin escribir filas
+  const badSup = env.post({
+    action: "log_turno",
+    token: authSup.token,
+    turnos: [
+      {
+        fecha: "2026-12-30",
+        turno_horas: 7.2,
+        maquina: "QCM-75-1",
+        layout: "qcm-75-1",
+        sku: "500128.001",
+        bolsas_ok: 45,
+        supervisor: "Juan"
+      }
+    ]
+  });
+  assert.equal(badSup.ok, false);
+  assert.equal(badSup.error, "INVALID_SUPERVISOR");
+  assert.equal(env.sheets.get("TURNOS"), undefined);
+
+  // Batch válido con Denar, Fabricio y Jaime
+  const batchRes = env.post({
+    action: "log_turno",
+    token: authSup.token,
+    turnos: [
+      {
+        fecha: "2026-12-30",
+        turno_horas: 7.2,
+        maquina: "QCM-75-1",
+        layout: "qcm-75-1",
+        sku: "500128.001",
+        bolsas_ok: 45,
+        bolsas_meta: 50,
+        eficiencia_pct: 90,
+        supervisor: "denar"
+      },
+      {
+        fecha: "2026-12-30",
+        turno_horas: 7.2,
+        maquina: "BEKUM",
+        layout: "bekum",
+        sku: "500128.201",
+        bolsas_ok: 38,
+        bolsas_meta: 40,
+        eficiencia_pct: 95,
+        supervisor: "Fabricio"
+      },
+      {
+        fecha: "2026-12-30",
+        turno_horas: 7.2,
+        maquina: "PET-1",
+        layout: "pet-1",
+        sku: "500128.301",
+        bolsas_ok: 60,
+        bolsas_meta: 60,
+        eficiencia_pct: 100,
+        supervisor: "JAIME"
+      }
+    ]
+  });
+  assert.equal(batchRes.ok, true);
+  assert.equal(batchRes.mode, "log_turno");
+  assert.equal(batchRes.count, 3);
+  assert.equal(batchRes.supervisor, "Denar");
+  assert.equal(batchRes.items.length, 3);
+  assert.equal(batchRes.items[1].supervisor, "Fabricio");
+  assert.equal(batchRes.items[2].supervisor, "Jaime");
+
+  const turnosSheet = env.sheets.get("TURNOS");
+  assert.equal(turnosSheet.getLastRow(), 4);
+  assert.equal(turnosSheet.rowAsObject(2).supervisor, "Denar");
+  assert.equal(turnosSheet.rowAsObject(3).supervisor, "Fabricio");
+  assert.equal(turnosSheet.rowAsObject(4).supervisor, "Jaime");
+  assert.equal(turnosSheet.rowAsObject(4).bolsas_meta, 60);
+  assert.equal(turnosSheet.rowAsObject(4).eficiencia_pct, 100);
+
+  // doGet(?action=turnos) devuelve los turnos newest-first
+  const liveTurnos = env.get({ parameter: { action: "turnos" } });
+  assert.equal(liveTurnos.ok, true);
+  assert.equal(liveTurnos.turnos.length, 3);
+  assert.equal(liveTurnos.turnos[0].sku, "500128.301");
+  assert.equal(liveTurnos.turnos[0].supervisor, "Jaime");
+  assert.equal(liveTurnos.turnos[1].supervisor, "Fabricio");
+  assert.equal(liveTurnos.turnos[2].supervisor, "Denar");
+  assert.ok(liveTurnos.updatedAt);
+});

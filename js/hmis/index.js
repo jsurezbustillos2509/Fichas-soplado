@@ -12,11 +12,9 @@ import {
   bloquePQ2,
   bloqueMatriz,
   bloqueZonasTemp,
-  bloquePerfilTermico,
   bloqueTarjetas,
   bloqueSecuenciaPet,
-  bloqueHerramientas,
-  bindPerfilTermico
+  bloqueHerramientas
 } from "../ui/bloques.js";
 
 function readVal(row, key, fallbackKey) {
@@ -174,8 +172,7 @@ function renderSection(sec, f, row) {
         zoneName: z.zoneName || "",
         z: z.id.replace(/^Z/i, ""),
         on: rawOn !== null ? toBool(rawOn) : true,
-        consigna: numOrNull(readVal(row, z.consignaKey)),
-        actual: numOrNull(readVal(row, z.actualKey))
+        consigna: numOrNull(readVal(row, z.consignaKey))
       };
     });
     const switches = (sec.switches || []).map((sw) => [sw.label, toBool(readVal(row, sw.key))]);
@@ -184,7 +181,6 @@ function renderSection(sec, f, row) {
         return {
           n: ex.label,
           c: numOrNull(readVal(row, ex.consignaKey)),
-          a: numOrNull(readVal(row, ex.actualKey)),
           u: ex.unit || "°C"
         };
       }
@@ -194,15 +190,13 @@ function renderSection(sec, f, row) {
       .map((ref) => `${ref.label} ${num(numOrNull(readVal(row, ref.key)))}`)
       .join(" · ");
     const sub = refParts || sec.sub || "";
-    const chartHtml = bloquePerfilTermico(zonas, { chartId: `chart-${sec.id}`, decimales: sec.decimales });
     const gridHtml = bloqueZonasTemp(zonas, {
       clase: sec.clase || "",
       decimales: sec.decimales,
       switches,
-      extras,
-      tempTolC
+      extras
     });
-    return headerWrap(`${secH(sec.tag, sec.title, sub)}${chartHtml}${gridHtml}`);
+    return headerWrap(`${secH(sec.tag, sec.title, sub)}${gridHtml}`);
   }
 
   if (sec.type === "temps-pet") {
@@ -213,20 +207,12 @@ function renderSection(sec, f, row) {
         label: z.label,
         zoneName: z.zoneName || "",
         on: rawOn !== null ? toBool(rawOn) : true,
-        consigna: numOrNull(readVal(row, z.consignaKey)),
-        actual: numOrNull(readVal(row, z.actualKey))
+        consigna: numOrNull(readVal(row, z.consignaKey))
       };
     });
-    const chartHtml = bloquePerfilTermico(zonas, {
-      chartId: `chart-${sec.id}`,
-      decimales: false,
-      svLabel: "Consigna SV",
-      pvLabel: "Lectura PV"
-    });
     const cards = zonas.map((z) => {
-      const pvTxt = z.actual !== null ? `${num(z.actual)} °C` : "—";
       const onTxt = z.on === false ? " · OFF" : "";
-      return { l: `${z.label}${onTxt} · PV: ${pvTxt}`, v: z.consigna, u: "°C (SV)" };
+      return { l: `${z.label}${onTxt}`, v: z.consigna, u: "°C (SET / SV)" };
     });
     if (sec.transducer) {
       cards.push({
@@ -236,7 +222,7 @@ function renderSection(sec, f, row) {
       });
     }
     return headerWrap(
-      `${secH(sec.tag, sec.title, sec.sub || "")}${chartHtml}${bloqueTarjetas(cards)}<p class="note">En cada zona se muestra la consigna programada (<b>SV</b>) como valor principal y la lectura de referencia (<b>PV</b>) registrada en tablero.</p>`
+      `${secH(sec.tag, sec.title, sec.sub || "")}${bloqueTarjetas(cards)}<p class="note">En cada zona se muestra la consigna programada (<b>SET / SV</b>) en tablero.</p>`
     );
   }
 
@@ -339,8 +325,6 @@ export function bindHmiInteractions(root = document) {
       }
     });
   });
-
-  bindPerfilTermico(root);
 
   // Micro-interacción: barras clicables para destacar valor
   root.querySelectorAll(".brow:not(.pend)").forEach((row) => {

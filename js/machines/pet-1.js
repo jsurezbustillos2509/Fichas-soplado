@@ -57,7 +57,7 @@ export default {
       jumpLabel: "Calefacción",
       tag: "PREFORMS HEATER",
       title: "Calefacción de preformas",
-      sub: "Consigna SV (°C) y lectura PV (°C)",
+      sub: "Solo consigna SET / SV (°C)",
       formTitle: "Calefacción de preformas (A–H, Indicator y Transducer)",
       zones: [
         ...["a", "b", "c", "d", "e", "f", "g", "h"].map((z) => ({

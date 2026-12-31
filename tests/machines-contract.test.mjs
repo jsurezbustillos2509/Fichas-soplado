@@ -98,6 +98,11 @@ test("js/machines/*.js declare valid schemas, capabilities, unique keys, and mat
       for (const f of sec.fields) {
         assert.ok(f.key && typeof f.key === "string", `${file}/${sec.id}: campo sin key válida`);
         assert.equal(
+          /(_actual|_pv)$/i.test(f.key),
+          false,
+          `${file}/${sec.id}: getMachineFormSections no debe emitir campos _actual/_pv ("${f.key}")`
+        );
+        assert.equal(
           seenKeys.has(f.key),
           false,
           `${file}: key duplicada "${f.key}" en sección "${sec.id}"`

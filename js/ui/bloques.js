@@ -426,23 +426,10 @@ export function bindPerfilTermico(root = document) {
 }
 
 // 6) Zonas de temperatura + interruptores opcionales
-export function bloqueZonasTemp(zonas, { clase = "", decimales = false, switches = [], extras = [], tempTolC = 3 } = {}) {
+export function bloqueZonasTemp(zonas, { clase = "", decimales = false, switches = [], extras = [] } = {}) {
   const fmt = (v) => (v === null || v === undefined ? "—" : decimales ? n1(v) : num(v));
-  const tol = Number.isFinite(Number(tempTolC)) && Number(tempTolC) >= 0 ? Number(tempTolC) : 3;
   const zHtml = `<div class="zones ${clase}">${zonas
     .map((z) => {
-      const hasBoth = z.consigna !== null && z.consigna !== undefined && z.actual !== null && z.actual !== undefined;
-      let deltaHtml = "";
-      if (hasBoth) {
-        const rawDelta = Number(z.actual) - Number(z.consigna);
-        if (Number.isFinite(rawDelta)) {
-          const absD = Math.abs(rawDelta);
-          const dCls = absD <= tol ? "ok" : absD <= tol + 2 ? "warn" : "bad";
-          const dFixed = decimales ? rawDelta.toFixed(1) : Math.round(rawDelta).toString();
-          const dStr = `${rawDelta > 0 ? "+" : ""}${dFixed.replace(".", ",")}`;
-          deltaHtml = `<span class="zt-delta ${dCls}" title="Δ PV − SV (tolerancia ±${num(tol)} °C)">Δ ${dStr} °C</span>`;
-        }
-      }
       const subHtml = z.zoneName ? `<div class="zt-sub">${esc(z.zoneName)}</div>` : "";
       return `
     <div class="zt ${z.on ? "on" : "off"}">
@@ -452,9 +439,7 @@ export function bloqueZonasTemp(zonas, { clase = "", decimales = false, switches
       </div>
       ${subHtml}
       <div class="zc">${fmt(z.consigna)}</div>
-      <div class="zl">CONSIGNA °C</div>
-      <div class="za">actual <b>${fmt(z.actual)}</b></div>
-      ${deltaHtml}
+      <div class="zl">SET °C</div>
     </div>`;
     })
     .join("")}</div>`;
@@ -472,7 +457,7 @@ export function bloqueZonasTemp(zonas, { clase = "", decimales = false, switches
     ? `<div class="vfd" style="margin-top:12px">${extras
         .map((e) =>
           e.c !== undefined && e.c !== null
-            ? `<div class="vf"><div class="l">${esc(e.n)}</div><div class="n">${n1(e.c)}<small> ${esc(e.u)} consigna</small></div><div class="za2">actual ${e.a !== null && e.a !== undefined ? n1(e.a) : "—"} ${esc(e.u)}</div></div>`
+            ? `<div class="vf"><div class="l">${esc(e.n)}</div><div class="n">${n1(e.c)}<small> ${esc(e.u)} set</small></div></div>`
             : tileHtml(e.n, e.c !== undefined ? e.c : e.v, e.u, e.pend || "Por registrar")
         )
         .join("")}</div>`

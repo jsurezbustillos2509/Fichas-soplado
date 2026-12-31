@@ -1,44 +1,57 @@
-// Tablero Supervisor · OEE, Paros y Mermas
-import { $, esc, num, toast } from "./bloques.js";
+// Panel Supervisor · Eficiencia y Producción Multi-Máquina
+import { $, esc, num, n1, stats, toast, fotoImgHtml, bindFotoFallback } from "./bloques.js";
 import { getTurnoConfig } from "./turno-config.js";
-import { isAuthenticated, getAuthSession, logTurnoOee } from "./nuevo-sku/sku-api.js";
+import { getAllActiveSkus } from "./smed.js";
+import { openModal, closeModal } from "./modal.js";
+import {
+  SUPERVISORES,
+  getActiveSupervisor,
+  isSupervisorSelected,
+  formatSupervisorLabel,
+  openTurnoSelectorModal
+} from "./turno-supervisor.js";
+import {
+  authenticatePin,
+  getAuthSession,
+  isAuthenticated,
+  fetchTurnosLive,
+  saveSupervisorProduccionBatch
+} from "./nuevo-sku/sku-api.js";
 
-const STORAGE_KEY = "fp-oee-turnos-v1";
-const MAX_HISTORY = 20;
-
-const PARO_CATEGORIAS = [
-  "Cambio formato / SMED",
-  "Falla mecánica / HMI",
-  "Falta MP / Color",
-  "Ajuste calidad",
-  "Limpieza / Purga",
-  "Otro"
-];
-
-const MERMA_MOTIVOS = [
-  "Rebaba / corte",
-  "Peso fuera rango",
-  "Color / purga",
-  "Cuello / fuga",
-  "Arranque",
-  "Otro"
-];
+const HISTORY_KEY = "fp-sup-turnos-v2";
+const DRAFT_KEY = "fp-sup-draft-v2";
+const MAX_HISTORY = 40;
 
 const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 
 const round1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
 const clampPct = (v) => (Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0);
 
-function oeeTone(pct) {
+function effTone(pct) {
   if (pct >= 85) return "ok";
   if (pct >= 65) return "warn";
   return "bad";
 }
 
-function oeeToneLabel(pct) {
+function effToneLabel(pct) {
   if (pct >= 85) return "Óptimo";
   if (pct >= 65) return "Alerta";
-  return "Crítico";
+  return "Bajo";
+}
+
+function fmtPct(v) {
+  return `${Number(v || 0).toFixed(1).replace(".", ",")}%`;
+}
+
+function fmtInt(v) {
+  return Math.round(Number(v) || 0).toLocaleString("es-ES");
+}
+
+function fmtDelta(v) {
+  const n = Math.round(Number(v) || 0);
+  if (n > 0) return `+${n.toLocaleString("es-ES")}`;
+  if (n < 0) return `−${Math.abs(n).toLocaleString("es-ES")}`;
+  return "0";
 }
 
 function todayIso() {
@@ -55,6 +68,7 @@ function uid() {
 
 /**
  * Calcula métricas OEE estándar (porcentajes acotados a 0..100, redondeados a 1 decimal).
+ * Conservado intacto para compatibilidad y tests unitarios.
  */
 export function calculateOee({
   plannedMin = 0,
@@ -90,684 +104,858 @@ export function calculateOee({
   return { disponibilidad, rendimiento, calidad, oee, goodUnits, runMin };
 }
 
-function createEmptyCurrent(plannedMin) {
+/**
+ * Calcula eficiencia de producción en bolsas vs. meta estándar del turno.
+ */
+export function calculateEficienciaBolsas({
+  bolsasHechas = 0,
+  metaBolsas = 0,
+  envasesPorBolsa = 0,
+  pesoG = 0,
+  horasTurno = 7.2
+} = {}) {
+  const hechas = Math.max(0, Math.round(Number(bolsasHechas) || 0));
+  const meta = Math.max(0, Math.round(Number(metaBolsas) || 0));
+  const epb = Math.max(0, Number(envasesPorBolsa) || 0);
+  const peso = Math.max(0, Number(pesoG) || 0);
+  const hrs = Math.max(0, Number(horasTurno) || 0);
+
+  const deltaBolsas = hechas - meta;
+  const eficienciaPct = meta > 0 ? round1((hechas / meta) * 100) : 0;
+  const envases = epb > 0 ? Math.round(hechas * epb) : 0;
+  const kgEst = envases > 0 && peso > 0 ? round1((envases * peso) / 1000) : 0;
+  const bolsasHora = hrs > 0 ? round1(hechas / hrs) : 0;
+
   return {
-    fecha: todayIso(),
-    maquina: "",
-    layout: "",
-    skuId: "",
-    sku: "",
-    plannedMin,
-    idealCycleSec: 0,
-    cavidades: 1,
-    pesoG: 0,
-    envasesPorBolsa: 0,
-    totalUnits: 0,
-    paros: [],
-    mermas: []
+    bolsasHechas: hechas,
+    metaBolsas: meta,
+    deltaBolsas,
+    eficienciaPct,
+    envases,
+    kgEst,
+    bolsasHora
   };
 }
 
-function loadStore() {
-  const defaultPlanned = Math.max(30, Math.round((Number(getTurnoConfig().horas) || 7.2) * 60));
-  const fallback = { current: createEmptyCurrent(defaultPlanned), history: [] };
+function getMetaBolsasForFicha(ficha, horasTurno) {
+  if (!ficha) return 0;
+  const esBolsasHora = String(ficha.bolsasPeriodo || "").toUpperCase().includes("HORA");
+  if (ficha.bolsas !== null && Number(ficha.bolsas) > 0) {
+    return Math.max(0, Math.floor(esBolsasHora ? Number(ficha.bolsas) * horasTurno : Number(ficha.bolsas)));
+  }
+  const s = stats(ficha);
+  if (ficha.envasesPorBolsa > 0 && s.teorico > 0) {
+    return Math.max(0, Math.floor((s.teorico * horasTurno) / Number(ficha.envasesPorBolsa)));
+  }
+  return 0;
+}
+
+function loadDraft() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return {};
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return fallback;
-    const cur = parsed.current && typeof parsed.current === "object"
-      ? {
-          ...createEmptyCurrent(defaultPlanned),
-          ...parsed.current,
-          paros: Array.isArray(parsed.current.paros) ? parsed.current.paros : [],
-          mermas: Array.isArray(parsed.current.mermas) ? parsed.current.mermas : []
-        }
-      : createEmptyCurrent(defaultPlanned);
-    const history = Array.isArray(parsed.history) ? parsed.history.slice(0, MAX_HISTORY) : [];
-    return { current: cur, history };
+    return parsed && typeof parsed === "object" ? parsed : {};
   } catch (e) {
-    return fallback;
+    return {};
   }
 }
 
-function saveStore(store) {
+function saveDraft(draft) {
   try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        current: store.current,
-        history: (store.history || []).slice(0, MAX_HISTORY)
-      })
-    );
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft || {}));
   } catch (e) {}
 }
 
-function applyFichaDefaults(cur, ficha) {
-  if (!ficha) return;
-  cur.maquina = ficha.maquina || cur.maquina;
-  cur.layout = ficha.layout || cur.layout;
-  cur.skuId = ficha.id || "";
-  cur.sku = ficha.sku || "";
-  cur.idealCycleSec = ficha.ciclo !== null && ficha.ciclo > 0 ? Number(ficha.ciclo) : 0;
-  const moldes = Number(ficha.moldes) > 0 ? Number(ficha.moldes) : 1;
-  const cavs = Number(ficha.cavidades) > 0 ? Number(ficha.cavidades) : 1;
-  cur.cavidades = Math.max(1, moldes * cavs);
-  cur.pesoG = ficha.pesoG !== null && ficha.pesoG > 0 ? Number(ficha.pesoG) : 0;
-  cur.envasesPorBolsa = ficha.envasesPorBolsa !== null && ficha.envasesPorBolsa > 0
-    ? Number(ficha.envasesPorBolsa)
-    : 0;
-}
-
-function computeTotals(cur) {
-  const totalParoMin = round1(cur.paros.reduce((acc, p) => acc + Math.max(0, Number(p.min) || 0), 0));
-  const totalMermaUnid = Math.round(cur.mermas.reduce((acc, m) => acc + Math.max(0, Number(m.unidades) || 0), 0));
-  const oee = calculateOee({
-    plannedMin: cur.plannedMin,
-    downtimeMin: totalParoMin,
-    idealCycleSec: cur.idealCycleSec,
-    totalUnits: cur.totalUnits,
-    scrapUnits: totalMermaUnid,
-    cavidadesPorCiclo: cur.cavidades
-  });
-  const bolsasOk = cur.envasesPorBolsa > 0 ? Math.floor(oee.goodUnits / cur.envasesPorBolsa) : null;
-  return { totalParoMin, totalMermaUnid, oee, bolsasOk };
-}
-
-function buildPareto(paros) {
-  const totals = new Map();
-  let sum = 0;
-  for (const p of paros) {
-    const cat = p.categoria || "Otro";
-    const min = Math.max(0, Number(p.min) || 0);
-    if (min <= 0) continue;
-    totals.set(cat, round1((totals.get(cat) || 0) + min));
-    sum += min;
+function loadLocalHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_HISTORY) : [];
+  } catch (e) {
+    return [];
   }
-  const rows = [...totals.entries()]
-    .map(([categoria, min]) => ({
-      categoria,
-      min,
-      pct: sum > 0 ? round1((min / sum) * 100) : 0
-    }))
-    .sort((a, b) => b.min - a.min || collator.compare(a.categoria, b.categoria));
-  return { rows, sum: round1(sum) };
 }
 
-function fmtPct(v) {
-  return `${Number(v || 0).toFixed(1).replace(".", ",")}%`;
+function saveLocalHistory(list) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify((list || []).slice(0, MAX_HISTORY)));
+  } catch (e) {}
 }
 
-function renderKpiCard(label, value, sub) {
-  const tone = oeeTone(value);
-  return `
-    <article class="oee-card ${tone}">
-      <div class="oee-ring" style="--pct:${value}" role="img" aria-label="${esc(label)}: ${fmtPct(value)}">
-        <span class="oee-val">${fmtPct(value)}</span>
-      </div>
-      <div class="oee-meta">
-        <h3>${esc(label)}</h3>
-        <span class="pill ${tone}">${oeeToneLabel(value)}</span>
-        <p>${esc(sub)}</p>
-      </div>
-    </article>`;
+function parseJsonSafe(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return null;
+  }
+}
+
+function normalizeRemoteTurno(t) {
+  if (!t || typeof t !== "object") return null;
+  const det = parseJsonSafe(t.detalle_json) || {};
+  const supervisor = String(t.supervisor || det.supervisor || "").trim();
+  const bolsasOk = Number(t.bolsas_ok ?? det.bolsas_ok ?? 0) || 0;
+  const bolsasMeta = Number(t.bolsas_meta ?? det.bolsas_meta ?? 0) || 0;
+  const efRaw = t.eficiencia_pct ?? det.eficiencia_pct ?? t.oee_pct;
+  const eficienciaPct = Number.isFinite(Number(efRaw))
+    ? round1(Number(efRaw))
+    : (bolsasMeta > 0 ? round1((bolsasOk / bolsasMeta) * 100) : 0);
+  const fecha = String(t.fecha || "").slice(0, 10) || todayIso();
+  const maquina = String(t.maquina || "").trim();
+  const sku = String(t.sku || "").trim();
+  const layout = String(t.layout || "").trim();
+  return {
+    id: t.id || `${fecha}|${supervisor}|${maquina}|${sku}|${bolsasOk}`,
+    fecha,
+    supervisor: supervisor || "—",
+    maquina,
+    layout,
+    sku,
+    bolsas_ok: Math.round(bolsasOk),
+    bolsas_meta: Math.round(bolsasMeta),
+    eficiencia_pct: eficienciaPct,
+    source: "remote",
+    timestamp: t.timestamp || ""
+  };
+}
+
+function mergeHistory(localList, remoteList) {
+  const seen = new Set();
+  const merged = [];
+
+  const pushUnique = (item) => {
+    if (!item) return;
+    const key = [
+      String(item.fecha || "").slice(0, 10),
+      String(item.supervisor || "").toLowerCase(),
+      String(item.maquina || "").toLowerCase(),
+      String(item.sku || "").toLowerCase(),
+      Math.round(Number(item.bolsas_ok) || 0),
+      Math.round(Number(item.bolsas_meta) || 0)
+    ].join("|");
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(item);
+  };
+
+  for (const r of remoteList || []) pushUnique(r);
+  for (const l of localList || []) pushUnique(l);
+
+  merged.sort((a, b) => {
+    const da = String(a.fecha || "");
+    const db = String(b.fecha || "");
+    if (da !== db) return db.localeCompare(da);
+    const ta = String(a.timestamp || a.closedAt || "");
+    const tb = String(b.timestamp || b.closedAt || "");
+    return tb.localeCompare(ta);
+  });
+
+  return merged.slice(0, MAX_HISTORY);
+}
+
+function hasSupervisorPinSession() {
+  if (!isAuthenticated()) return false;
+  const session = getAuthSession();
+  const role = String(session?.role || "").toLowerCase();
+  return role === "supervisor" || role === "admin";
+}
+
+function openSupervisorPinModal(onAuthed) {
+  const ov = openModal({
+    id: "sup-pin-modal",
+    container: "#ovbox",
+    backdropSelector: "#sup-pin-ov",
+    initialFocus: "#sup-pin-input",
+    html: `
+      <div class="ov sup-pin-ov" id="sup-pin-ov" role="dialog" aria-modal="true" aria-labelledby="sup-pin-title">
+        <div class="ovin sup-pin-card">
+          <div class="turno-sup-head">
+            <div>
+              <span class="sk-tag">AUTORIZACIÓN</span>
+              <h3 id="sup-pin-title">PIN de Supervisor</h3>
+              <p class="turno-sup-sub">Ingresa tu PIN de supervisor o administrador para guardar la producción en Google Sheets.</p>
+            </div>
+            <button class="btn ghost crono-close" id="sup-pin-x" type="button" aria-label="Cerrar">✕</button>
+          </div>
+          <form id="sup-pin-form" class="sup-pin-form">
+            <label class="sup-field">
+              <span>PIN</span>
+              <input id="sup-pin-input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" required>
+            </label>
+            <p class="sup-pin-err" id="sup-pin-err" hidden role="alert"></p>
+            <div class="sup-pin-acts">
+              <button class="btn ghost" id="sup-pin-cancel" type="button">Cancelar</button>
+              <button class="btn solid" id="sup-pin-submit" type="submit">Validar y guardar</button>
+            </div>
+          </form>
+        </div>
+      </div>`
+  });
+
+  if (!ov) return;
+  const form = $("#sup-pin-form", ov);
+  const input = $("#sup-pin-input", ov);
+  const errEl = $("#sup-pin-err", ov);
+  const submitBtn = $("#sup-pin-submit", ov);
+
+  const close = () => closeModal("sup-pin-modal");
+  $("#sup-pin-x", ov)?.addEventListener("click", close);
+  $("#sup-pin-cancel", ov)?.addEventListener("click", close);
+
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pin = String(input?.value || "").trim();
+    if (!pin) return;
+    if (errEl) {
+      errEl.hidden = true;
+      errEl.textContent = "";
+    }
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Verificando...";
+    }
+    try {
+      const res = await authenticatePin(pin);
+      if (!res || !res.ok) {
+        if (errEl) {
+          errEl.hidden = false;
+          errEl.textContent = res?.message || "PIN incorrecto.";
+        }
+        input?.focus();
+        input?.select();
+        return;
+      }
+      const role = String(res.role || "").toLowerCase();
+      if (role !== "supervisor" && role !== "admin") {
+        if (errEl) {
+          errEl.hidden = false;
+          errEl.textContent = "Este PIN no tiene permisos de supervisor.";
+        }
+        return;
+      }
+      closeModal("sup-pin-modal", { force: true });
+      if (typeof onAuthed === "function") onAuthed();
+    } catch (err) {
+      if (errEl) {
+        errEl.hidden = false;
+        errEl.textContent = err?.message || "Error al validar PIN.";
+      }
+    } finally {
+      if (submitBtn && submitBtn.isConnected) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Validar y guardar";
+      }
+    }
+  });
 }
 
 export function renderSupervisor(fichas = []) {
   const root = $("#app");
   if (!root) return;
 
-  const activeFichas = (fichas || []).filter((f) => f.activo !== false);
-  const maquinas = [...new Set(activeFichas.map((f) => f.maquina).filter(Boolean))].sort(collator.compare);
-
-  const store = loadStore();
+  const allFichas = Array.isArray(fichas) ? fichas : [];
+  const fichaById = new Map(allFichas.filter(Boolean).map((f) => [String(f.id), f]));
   const turnoCfg = getTurnoConfig();
-  let syncNotice = { type: "", text: "" };
-  let isSyncing = false;
+  const horasTurno = Number(turnoCfg.horas) || 7.2;
 
-  if (!store.current.maquina && maquinas.length > 0) {
-    store.current.maquina = maquinas[0];
-  }
-  const getMaqFichas = (maq) =>
-    activeFichas
-      .filter((f) => !maq || f.maquina === maq)
-      .sort((a, b) => collator.compare(a.sku || "", b.sku || ""));
+  const activeItems = getAllActiveSkus(allFichas)
+    .map((entry) => {
+      const ficha = entry.ficha || fichaById.get(String(entry.id)) || null;
+      const metaBolsas = getMetaBolsasForFicha(ficha, horasTurno);
+      const envasesPorBolsa = ficha && Number(ficha.envasesPorBolsa) > 0 ? Number(ficha.envasesPorBolsa) : 0;
+      const pesoG = ficha && Number(ficha.pesoG) > 0 ? Number(ficha.pesoG) : 0;
+      return {
+        id: String(entry.id),
+        layout: String(entry.layout || ficha?.layout || "").toLowerCase(),
+        maquina: String(entry.maquina || ficha?.maquina || entry.layout || ""),
+        sku: String(entry.sku || ficha?.sku || ""),
+        desc: String(entry.desc || ficha?.desc || ""),
+        foto: ficha?.foto || "",
+        fotoFallback: ficha?.fotoFallback || "",
+        ficha,
+        metaBolsas,
+        envasesPorBolsa,
+        pesoG
+      };
+    })
+    .sort((a, b) => collator.compare(a.maquina, b.maquina));
 
-  if (!store.current.skuId) {
-    const firstList = getMaqFichas(store.current.maquina);
-    if (firstList.length > 0) applyFichaDefaults(store.current, firstList[0]);
-  } else {
-    const matched = activeFichas.find((f) => f.id === store.current.skuId);
-    if (matched) {
-      store.current.maquina = matched.maquina || store.current.maquina;
-      store.current.layout = matched.layout || store.current.layout;
-      if (!store.current.pesoG && matched.pesoG > 0) store.current.pesoG = Number(matched.pesoG);
-      if (!store.current.envasesPorBolsa && matched.envasesPorBolsa > 0) {
-        store.current.envasesPorBolsa = Number(matched.envasesPorBolsa);
-      }
-    }
-  }
-  saveStore(store);
+  const draft = loadDraft();
+  const getValForItem = (item) => {
+    const raw = draft[item.id];
+    const n = Math.floor(Number(raw));
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+
+  let filterSup = "Todos";
+  let fecha = todayIso();
+  let isSaving = false;
+  let notice = { type: "", text: "" };
+  let localHistory = loadLocalHistory();
+  let remoteHistory = [];
+  let loadingRemote = true;
 
   const wrap = document.createElement("div");
   wrap.className = "sup-wrap";
   root.innerHTML = "";
   root.appendChild(wrap);
 
-  const updateKpisAndDerived = () => {
-    const cur = store.current;
-    const { totalParoMin, totalMermaUnid, oee, bolsasOk } = computeTotals(cur);
+  const computeGlobal = () => {
+    let totalHechas = 0;
+    let totalMeta = 0;
+    let totalEnvases = 0;
+    let totalKg = 0;
+    let loadedCount = 0;
 
-    const grid = $("#sup-oee-grid", wrap);
-    if (grid) {
-      grid.innerHTML = [
-        renderKpiCard("OEE Global", oee.oee, "Disp × Rend × Cal"),
-        renderKpiCard("Disponibilidad", oee.disponibilidad, `${num(oee.runMin)} / ${num(cur.plannedMin)} min op.`),
-        renderKpiCard("Rendimiento", oee.rendimiento, cur.idealCycleSec > 0 ? `${num(cur.idealCycleSec)} s · ${cur.cavidades} cav.` : "Define ciclo ideal"),
-        renderKpiCard("Calidad", oee.calidad, `${oee.goodUnits} buenas de ${Math.round(cur.totalUnits || 0)}`)
-      ].join("");
+    for (const item of activeItems) {
+      const hechas = getValForItem(item);
+      if (hechas > 0) loadedCount += 1;
+      const metrics = calculateEficienciaBolsas({
+        bolsasHechas: hechas,
+        metaBolsas: item.metaBolsas,
+        envasesPorBolsa: item.envasesPorBolsa,
+        pesoG: item.pesoG,
+        horasTurno
+      });
+      totalHechas += metrics.bolsasHechas;
+      totalMeta += metrics.metaBolsas;
+      totalEnvases += metrics.envases;
+      totalKg += metrics.kgEst;
     }
 
-    const summary = $("#sup-summary-strip", wrap);
-    if (summary) {
-      summary.innerHTML = `
-        <span><b>${num(oee.runMin)} min</b> tiempo operativo</span>
-        <span><b>${num(totalParoMin)} min</b> paros</span>
-        <span><b>${totalMermaUnid} unid.</b> mermas</span>
-        <span><b>${oee.goodUnits} unid.</b> buenas</span>
-        ${bolsasOk !== null ? `<span><b>${bolsasOk}</b> bolsas OK</span>` : ""}`;
+    const globalEff = totalMeta > 0 ? round1((totalHechas / totalMeta) * 100) : 0;
+    const globalDelta = totalHechas - totalMeta;
+    return {
+      totalHechas,
+      totalMeta,
+      globalDelta,
+      globalEff,
+      totalEnvases,
+      totalKg: round1(totalKg),
+      loadedCount
+    };
+  };
+
+  const renderGlobalKpisHtml = () => {
+    const g = computeGlobal();
+    const tone = g.totalMeta > 0 ? effTone(g.globalEff) : "warn";
+    const ringPct = clampPct(g.globalEff);
+    return `
+      <article class="oee-card sup-kpi-main ${tone}">
+        <div class="oee-ring" style="--pct:${ringPct}" role="img" aria-label="Eficiencia global: ${fmtPct(g.globalEff)}">
+          <span class="oee-val">${fmtPct(g.globalEff)}</span>
+        </div>
+        <div class="oee-meta">
+          <h3>Eficiencia global</h3>
+          <span class="pill ${tone}">${g.totalMeta > 0 ? effToneLabel(g.globalEff) : "Sin meta"}</span>
+          <p>${activeItems.length} ${activeItems.length === 1 ? "máquina activa" : "máquinas activas"} en prod.</p>
+        </div>
+      </article>
+      <article class="sup-kpi-tile">
+        <span class="sup-kpi-lbl">Bolsas hechas / Meta</span>
+        <div class="sup-kpi-val">${fmtInt(g.totalHechas)} <small>/ ${fmtInt(g.totalMeta)}</small></div>
+        <span class="sup-kpi-sub ${g.globalDelta >= 0 ? "is-pos" : "is-neg"}">Δ ${fmtDelta(g.globalDelta)} bolsas</span>
+      </article>
+      <article class="sup-kpi-tile">
+        <span class="sup-kpi-lbl">Envases estimados</span>
+        <div class="sup-kpi-val">${fmtInt(g.totalEnvases)}</div>
+        <span class="sup-kpi-sub">según env./bolsa del SKU</span>
+      </article>
+      <article class="sup-kpi-tile">
+        <span class="sup-kpi-lbl">Kg estimados</span>
+        <div class="sup-kpi-val">${n1(g.totalKg)} <small>kg</small></div>
+        <span class="sup-kpi-sub">peso neto proyectado</span>
+      </article>`;
+  };
+
+  const updateGlobalAndCardLive = (itemId) => {
+    const kpiGrid = $("#sup-kpi-grid", wrap);
+    if (kpiGrid) {
+      kpiGrid.innerHTML = renderGlobalKpisHtml();
     }
 
-    const pareto = buildPareto(cur.paros);
-    const paretoEl = $("#sup-pareto-box", wrap);
-    if (paretoEl) {
-      paretoEl.innerHTML = pareto.rows.length
-        ? pareto.rows
-            .map(
-              (r) => `
-              <div class="pareto-row">
-                <div class="pareto-lbl">
-                  <span>${esc(r.categoria)}</span>
-                  <b>${num(r.min)} min (${fmtPct(r.pct)})</b>
-                </div>
-                <div class="pareto-track">
-                  <div class="pareto-bar" style="width:${Math.max(3, r.pct)}%"></div>
-                </div>
-              </div>`
-            )
-            .join("")
-        : `<p class="sup-empty">Registra un paro para visualizar el Pareto por categoría.</p>`;
+    const item = activeItems.find((x) => x.id === itemId);
+    if (item) {
+      const card = wrap.querySelector(`[data-mm-card="${CSS.escape(item.id)}"]`);
+      if (card) {
+        const hechas = getValForItem(item);
+        const m = calculateEficienciaBolsas({
+          bolsasHechas: hechas,
+          metaBolsas: item.metaBolsas,
+          envasesPorBolsa: item.envasesPorBolsa,
+          pesoG: item.pesoG,
+          horasTurno
+        });
+        const tone = m.metaBolsas > 0 ? effTone(m.eficienciaPct) : "warn";
+        const pill = card.querySelector("[data-mm-eff-pill]");
+        if (pill) {
+          pill.className = `pill ${tone}`;
+          pill.textContent = m.metaBolsas > 0 ? fmtPct(m.eficienciaPct) : "Sin meta";
+        }
+        const bar = card.querySelector("[data-mm-eff-bar]");
+        if (bar) {
+          bar.className = `sup-eff-fill ${tone}`;
+          bar.style.width = `${clampPct(m.eficienciaPct)}%`;
+        }
+        const deltaEl = card.querySelector("[data-mm-delta]");
+        if (deltaEl) deltaEl.textContent = `${fmtDelta(m.deltaBolsas)} bolsas`;
+        const envEl = card.querySelector("[data-mm-env]");
+        if (envEl) envEl.textContent = `${fmtInt(m.envases)} env.`;
+        const kgEl = card.querySelector("[data-mm-kg]");
+        if (kgEl) kgEl.textContent = `${n1(m.kgEst)} kg`;
+        card.classList.toggle("is-loaded", hechas > 0);
+      }
     }
+
+    const saveHint = $("#sup-save-hint", wrap);
+    if (saveHint) {
+      const count = activeItems.filter((x) => getValForItem(x) > 0).length;
+      saveHint.textContent = count > 0
+        ? `${count} ${count === 1 ? "máquina lista" : "máquinas listas"} para guardar`
+        : "Carga bolsas en al menos una máquina";
+    }
+  };
+
+  const renderHistoryInner = () => {
+    const merged = mergeHistory(localHistory, remoteHistory);
+    const filtered = filterSup === "Todos"
+      ? merged
+      : merged.filter((r) => String(r.supervisor || "").toLowerCase() === filterSup.toLowerCase());
+
+    if (!filtered.length) {
+      if (loadingRemote) {
+        return `<p class="sup-empty">Cargando historial desde Google Sheets...</p>`;
+      }
+      return `<p class="sup-empty">${filterSup === "Todos" ? "Aún no hay registros de producción guardados." : `Sin registros para ${esc(filterSup)}.`}</p>`;
+    }
+
+    return `
+      <div class="sup-hist-table-wrap">
+        <table class="sup-hist-table">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Supervisor</th>
+              <th>Máquina</th>
+              <th>SKU</th>
+              <th>Bolsas / Meta</th>
+              <th>Eficiencia</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered
+              .map((h) => {
+                const tone = effTone(h.eficiencia_pct);
+                return `
+                  <tr>
+                    <td class="mono-cell">${esc(h.fecha)}</td>
+                    <td><span class="sup-hist-sup">${esc(h.supervisor || "—")}</span></td>
+                    <td><b>${esc(h.maquina || "—")}</b></td>
+                    <td class="mono-cell">${esc(h.sku || "—")}</td>
+                    <td class="mono-cell">${fmtInt(h.bolsas_ok)} / ${fmtInt(h.bolsas_meta)}</td>
+                    <td><span class="pill ${tone}">${fmtPct(h.eficiencia_pct)}</span></td>
+                  </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>`;
   };
 
   const draw = () => {
-    const cur = store.current;
-    const maqFichas = getMaqFichas(cur.maquina);
-    const authed = isAuthenticated();
-    const session = getAuthSession();
-    const { totalParoMin, totalMermaUnid, oee, bolsasOk } = computeTotals(cur);
-    const pareto = buildPareto(cur.paros);
+    const sup = getActiveSupervisor();
+    const isSup = isSupervisorSelected();
+    const supLabel = isSup ? sup : "Solo consulta / Operador";
+    const authed = hasSupervisorPinSession();
+    const loadedCount = activeItems.filter((x) => getValForItem(x) > 0).length;
+
+    const cardsHtml = activeItems.length
+      ? `<div class="sup-mm-grid">
+          ${activeItems
+            .map((item, idx) => {
+              const hechas = getValForItem(item);
+              const m = calculateEficienciaBolsas({
+                bolsasHechas: hechas,
+                metaBolsas: item.metaBolsas,
+                envasesPorBolsa: item.envasesPorBolsa,
+                pesoG: item.pesoG,
+                horasTurno
+              });
+              const tone = m.metaBolsas > 0 ? effTone(m.eficienciaPct) : "warn";
+              const thumbHtml = item.foto
+                ? fotoImgHtml({ foto: item.foto, fotoFallback: item.fotoFallback, sku: item.sku, desc: item.desc }, { thumb: true, eager: true })
+                : `<span>S/F</span>`;
+              return `
+                <article class="sup-mm-card${hechas > 0 ? " is-loaded" : ""}" data-mm-card="${esc(item.id)}" style="--d:${idx * 45}ms">
+                  <div class="sup-mm-head">
+                    <div class="sup-mm-thumb${item.foto ? "" : " ph-empty"}">${thumbHtml}</div>
+                    <div class="sup-mm-info">
+                      <div class="sup-mm-badges">
+                        <span class="chip plate-chip">${esc(item.maquina)}</span>
+                        <span class="pill ${tone}" data-mm-eff-pill>${m.metaBolsas > 0 ? fmtPct(m.eficienciaPct) : "Sin meta"}</span>
+                      </div>
+                      <h3 class="sup-mm-sku">${esc(item.sku)}</h3>
+                      <p class="sup-mm-desc">${esc(item.desc || "Envase en producción")}</p>
+                      <span class="sup-mm-meta-lbl">Meta estándar (${n1(horasTurno)} h): <b>${item.metaBolsas > 0 ? `${fmtInt(item.metaBolsas)} bolsas` : "Por definir"}</b></span>
+                    </div>
+                  </div>
+
+                  <div class="sup-eff-track" aria-hidden="true">
+                    <div class="sup-eff-fill ${tone}" data-mm-eff-bar style="width:${clampPct(m.eficienciaPct)}%"></div>
+                  </div>
+
+                  <div class="sup-mm-controls">
+                    <button class="btn sup-std-btn" type="button" data-mm-std="${esc(item.id)}"${item.metaBolsas > 0 ? "" : " disabled"}>
+                      Cargar estándar${item.metaBolsas > 0 ? ` (${fmtInt(item.metaBolsas)})` : ""}
+                    </button>
+                    <div class="sup-stepper" role="group" aria-label="Bolsas hechas en ${esc(item.maquina)}">
+                      <button class="sup-step-btn" type="button" data-mm-dec="${esc(item.id)}" aria-label="Restar 1 bolsa en ${esc(item.maquina)}">−1</button>
+                      <input class="sup-step-input" type="number" min="0" step="1" inputmode="numeric" value="${hechas}" data-mm-input="${esc(item.id)}" aria-label="Bolsas hechas en ${esc(item.maquina)}">
+                      <button class="sup-step-btn" type="button" data-mm-inc="${esc(item.id)}" aria-label="Sumar 1 bolsa en ${esc(item.maquina)}">+1</button>
+                    </div>
+                  </div>
+
+                  <div class="sup-mm-stats">
+                    <span><b>Δ</b> <span data-mm-delta>${fmtDelta(m.deltaBolsas)} bolsas</span></span>
+                    <span><b data-mm-env>${fmtInt(m.envases)} env.</b></span>
+                    <span><b data-mm-kg>${n1(m.kgEst)} kg</b></span>
+                  </div>
+                </article>`;
+            })
+            .join("")}
+        </div>`
+      : `<div class="sup-mm-empty">
+          <span class="sk-tag">EN PRODUCCIÓN</span>
+          <h3>No hay máquinas con SKU en producción activa</h3>
+          <p>Activa el SKU que está corriendo en cada máquina para registrar su avance de turno aquí.</p>
+          <a class="btn solid" href="#en-produccion">Ir a En producción</a>
+        </div>`;
 
     wrap.innerHTML = `
-        <div class="nav">
-          <a class="btn" href="#">← Categorías</a>
-          <span class="nav-crumb">Supervisor · OEE</span>
-          <span class="sp"></span>
-          <span class="pill ${authed ? "ok" : "warn"}">${authed ? `Sesión: ${esc(session?.role || "activa")}` : "Solo local (sin sesión)"}</span>
+      <div class="nav">
+        <a class="btn" href="#">← Categorías</a>
+        <span class="nav-crumb">Panel Supervisor</span>
+        <span class="sp"></span>
+        <span class="pill ${authed ? "ok" : "warn"}">${authed ? `PIN: ${esc(getAuthSession()?.role || "activo")}` : "PIN requerido al guardar"}</span>
+      </div>
+
+      <nav class="sup-modules-bar" aria-label="Módulos de supervisión">
+        <button class="sup-mod-pill is-active" type="button" aria-current="page">
+          <span>Producción y Eficiencia</span>
+        </button>
+        <button class="sup-mod-pill is-soon" type="button" disabled>
+          <span>Asistencia</span>
+          <small>Próximamente</small>
+        </button>
+        <button class="sup-mod-pill is-soon" type="button" disabled>
+          <span>Inventario</span>
+          <small>Próximamente</small>
+        </button>
+      </nav>
+
+      <section class="sup-hero">
+        <div>
+          <span class="hero-kicker">PANEL SUPERVISOR · TURNO ${n1(horasTurno)} H</span>
+          <h1>Producción y Eficiencia Multi-Máquina</h1>
+          <p class="lead">Carga bolsas hechas frente a la meta estándar de cada máquina activa. Turno activo: <b>${esc(supLabel)}</b>.</p>
+        </div>
+        <div class="sup-hero-actions">
+          <label class="sup-field sup-fecha-inline">
+            <span>Fecha</span>
+            <input id="sup-fecha" type="date" value="${esc(fecha)}">
+          </label>
+          <button class="btn" type="button" id="sup-change-turno">Cambiar turno (${esc(formatSupervisorLabel(sup))})</button>
+        </div>
+      </section>
+
+      ${notice.text ? `<div class="sup-notice ${esc(notice.type)}" role="status" aria-live="polite">${esc(notice.text)}</div>` : ""}
+
+      <section class="sup-kpi-grid" id="sup-kpi-grid" aria-label="Indicadores globales de eficiencia">
+        ${renderGlobalKpisHtml()}
+      </section>
+
+      <section class="sup-panel" aria-label="Máquinas con SKU en producción">
+        <div class="sec-h tight">
+          <span class="tag">MULTI-MÁQUINA</span>
+          <h2>Máquinas en producción activa (${activeItems.length})</h2>
+          <span class="sub">Solo se muestran máquinas con SKU EN PRODUCCIÓN</span>
         </div>
 
-        <section class="sup-hero">
-          <div>
-            <span class="hero-kicker">CONTROL DE TURNO · OEE EN VIVO</span>
-            <h1>Tablero Supervisor · OEE, Paros y Mermas</h1>
-            <p class="lead">Registra producción real, paros y rechazos por turno. Los datos se guardan automáticamente en este equipo (últimos ${MAX_HISTORY} turnos) y pueden sincronizarse a la hoja <b>TURNOS</b>.</p>
+        ${cardsHtml}
+
+        ${activeItems.length ? `
+        <div class="sup-save-bar">
+          <div class="sup-save-info">
+            <b id="sup-save-hint">${loadedCount > 0 ? `${loadedCount} ${loadedCount === 1 ? "máquina lista" : "máquinas listas"} para guardar` : "Carga bolsas en al menos una máquina"}</b>
+            <small>Supervisor que registra: <b>${esc(isSup ? sup : "Sin elegir")}</b></small>
           </div>
-          <div class="sup-hero-actions">
-            <button class="btn" id="sup-use-turno-cfg" type="button" data-turno-apply="1">Usar turno ${esc(turnoCfg.label)}</button>
-            <button class="btn solid" id="sup-sync-btn" type="button" data-sync-sheets="1"${isSyncing ? " disabled" : ""}>${isSyncing ? "Sincronizando..." : "Sincronizar turno a Sheets"}</button>
-            <button class="btn" id="sup-close-btn" type="button" data-close-shift="1">Cerrar y guardar turno en historial</button>
-          </div>
-        </section>
+          <button class="btn solid sup-save-btn" id="sup-save-all" type="button" data-save-all="1"${isSaving ? " disabled" : ""}>
+            ${isSaving ? "Guardando..." : "Guardar producción del turno"}
+          </button>
+        </div>` : ""}
+      </section>
 
-        ${syncNotice.text ? `<div class="sup-notice ${esc(syncNotice.type)}" role="status" aria-live="polite">${esc(syncNotice.text)}</div>` : ""}
-
-        <section class="sup-panel" aria-label="Parámetros del turno">
-          <div class="sec-h tight">
-            <span class="tag">TURNO</span>
-            <h2>Selección de máquina, SKU y producción</h2>
-            <span class="sub">Al elegir SKU se prellenan ciclo ideal y cavidades</span>
-          </div>
-          <div class="sup-form-row">
-            <label class="sup-field">
-              <span>Fecha</span>
-              <input id="sup-fecha" type="date" value="${esc(cur.fecha)}">
-            </label>
-            <label class="sup-field">
-              <span>Máquina</span>
-              <select id="sup-maquina">
-                ${maquinas.length
-                  ? maquinas.map((m) => `<option value="${esc(m)}"${m === cur.maquina ? " selected" : ""}>${esc(m)}</option>`).join("")
-                  : `<option value="">Sin máquinas</option>`}
-              </select>
-            </label>
-            <label class="sup-field">
-              <span>SKU</span>
-              <select id="sup-sku">
-                <option value="">— Selecciona SKU —</option>
-                ${maqFichas
-                  .map(
-                    (f) => `<option value="${esc(f.id)}"${f.id === cur.skuId ? " selected" : ""}>${esc(f.sku)}${f.desc ? ` · ${esc(f.desc.slice(0, 32))}` : ""}</option>`
-                  )
-                  .join("")}
-              </select>
-            </label>
-            <label class="sup-field">
-              <span>Duración turno (min)</span>
-              <input id="sup-planned" type="number" min="1" max="1440" step="1" value="${esc(cur.plannedMin)}">
-            </label>
-            <label class="sup-field">
-              <span>Ciclo ideal (s)</span>
-              <input id="sup-ciclo" type="number" min="0" step="0.1" value="${esc(cur.idealCycleSec || "")}" placeholder="Ej. 18.5">
-            </label>
-            <label class="sup-field">
-              <span>Cavidades / ciclo</span>
-              <input id="sup-cav" type="number" min="1" step="1" value="${esc(cur.cavidades || 1)}">
-            </label>
-            <label class="sup-field">
-              <span>Total producido (unid.)</span>
-              <input id="sup-total" type="number" min="0" step="1" inputmode="numeric" value="${esc(cur.totalUnits || "")}" placeholder="Ej. 1200">
-            </label>
-          </div>
-          <div class="sup-summary-strip" id="sup-summary-strip" aria-live="polite">
-            <span><b>${num(oee.runMin)} min</b> tiempo operativo</span>
-            <span><b>${num(totalParoMin)} min</b> paros</span>
-            <span><b>${totalMermaUnid} unid.</b> mermas</span>
-            <span><b>${oee.goodUnits} unid.</b> buenas</span>
-            ${bolsasOk !== null ? `<span><b>${bolsasOk}</b> bolsas OK</span>` : ""}
-          </div>
-        </section>
-
-        <section class="oee-grid" id="sup-oee-grid" aria-label="Indicadores OEE">
-          ${renderKpiCard("OEE Global", oee.oee, "Disp × Rend × Cal")}
-          ${renderKpiCard("Disponibilidad", oee.disponibilidad, `${num(oee.runMin)} / ${num(cur.plannedMin)} min op.`)}
-          ${renderKpiCard("Rendimiento", oee.rendimiento, cur.idealCycleSec > 0 ? `${num(cur.idealCycleSec)} s · ${cur.cavidades} cav.` : "Define ciclo ideal")}
-          ${renderKpiCard("Calidad", oee.calidad, `${oee.goodUnits} buenas de ${Math.round(cur.totalUnits || 0)}`)}
-        </section>
-
-        <div class="sup-split">
-          <section class="sup-panel" aria-label="Registro rápido de paros">
-            <div class="sec-h tight">
-              <span class="tag">PAROS</span>
-              <h2>Registro rápido de Paros</h2>
-              <span class="sub">Total acumulado: ${num(totalParoMin)} min</span>
-            </div>
-            <form class="sup-form-row" id="sup-paro-form">
-              <label class="sup-field">
-                <span>Categoría</span>
-                <select id="sup-paro-cat" required>
-                  ${PARO_CATEGORIAS.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
-                </select>
-              </label>
-              <label class="sup-field">
-                <span>Minutos</span>
-                <input id="sup-paro-min" type="number" min="1" step="0.5" placeholder="Ej. 15" required>
-              </label>
-              <label class="sup-field sup-field-grow">
-                <span>Nota</span>
-                <input id="sup-paro-nota" type="text" maxlength="200" placeholder="Detalle opcional">
-              </label>
-              <button class="btn solid" type="submit">+ Registrar paro</button>
-            </form>
-
-            <div class="sup-log-list" aria-label="Lista de paros registrados">
-              ${cur.paros.length
-                ? cur.paros
-                    .map(
-                      (p) => `
-                      <div class="sup-log-item">
-                        <div class="sup-log-main">
-                          <b>${esc(p.categoria)}</b>
-                          <span class="mono-cell">${num(p.min)} min</span>
-                          ${p.nota ? `<small>${esc(p.nota)}</small>` : ""}
-                        </div>
-                        <button class="btn-mini ghost" type="button" data-del-paro="${esc(p.id)}" aria-label="Eliminar paro">Eliminar</button>
-                      </div>`
-                    )
-                    .join("")
-                : `<p class="sup-empty">Sin paros registrados en este turno.</p>`}
-            </div>
-
-            <div class="sup-pareto">
-              <h3>Pareto de Paros</h3>
-              <div id="sup-pareto-box">
-                ${pareto.rows.length
-                  ? pareto.rows
-                      .map(
-                        (r) => `
-                        <div class="pareto-row">
-                          <div class="pareto-lbl">
-                            <span>${esc(r.categoria)}</span>
-                            <b>${num(r.min)} min (${fmtPct(r.pct)})</b>
-                          </div>
-                          <div class="pareto-track">
-                            <div class="pareto-bar" style="width:${Math.max(3, r.pct)}%"></div>
-                          </div>
-                        </div>`
-                      )
-                      .join("")
-                  : `<p class="sup-empty">Registra un paro para visualizar el Pareto por categoría.</p>`}
-              </div>
-            </div>
-          </section>
-
-          <section class="sup-panel" aria-label="Registro rápido de mermas y rechazos">
-            <div class="sec-h tight">
-              <span class="tag">MERMAS</span>
-              <h2>Registro rápido de Mermas / Rechazos</h2>
-              <span class="sub">Total acumulado: ${totalMermaUnid} unid.${cur.pesoG > 0 ? ` · 1 unid. = ${num(cur.pesoG)} g` : ""}</span>
-            </div>
-            <form class="sup-form-row" id="sup-merma-form">
-              <label class="sup-field">
-                <span>Motivo</span>
-                <select id="sup-merma-motivo" required>
-                  ${MERMA_MOTIVOS.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")}
-                </select>
-              </label>
-              <label class="sup-field">
-                <span>Cantidad</span>
-                <input id="sup-merma-val" type="number" min="0.01" step="any" placeholder="Ej. 12" required>
-              </label>
-              <label class="sup-field">
-                <span>Unidad</span>
-                <select id="sup-merma-unit">
-                  <option value="unid">Unidades</option>
-                  <option value="kg"${cur.pesoG > 0 ? "" : " disabled"}>kg${cur.pesoG > 0 ? ` (${num(cur.pesoG)} g/u)` : " (sin peso)"}</option>
-                </select>
-              </label>
-              <label class="sup-field sup-field-grow">
-                <span>Nota</span>
-                <input id="sup-merma-nota" type="text" maxlength="200" placeholder="Detalle opcional">
-              </label>
-              <button class="btn solid" type="submit">+ Registrar merma</button>
-            </form>
-
-            <div class="sup-log-list" aria-label="Lista de mermas registradas">
-              ${cur.mermas.length
-                ? cur.mermas
-                    .map(
-                      (m) => `
-                      <div class="sup-log-item">
-                        <div class="sup-log-main">
-                          <b>${esc(m.motivo)}</b>
-                          <span class="mono-cell">${m.unidades} unid.${m.inputUnit === "kg" ? ` (${num(m.inputVal)} kg)` : ""}</span>
-                          ${m.nota ? `<small>${esc(m.nota)}</small>` : ""}
-                        </div>
-                        <button class="btn-mini ghost" type="button" data-del-merma="${esc(m.id)}" aria-label="Eliminar merma">Eliminar</button>
-                      </div>`
-                    )
-                    .join("")
-                : `<p class="sup-empty">Sin mermas registradas en este turno.</p>`}
-            </div>
-          </section>
+      <section class="sup-panel sup-history" aria-label="Historial de producción por turno">
+        <div class="sec-h tight">
+          <span class="tag">HISTORIAL</span>
+          <h2>Historial de producción</h2>
+          <span class="sub">Filtrado por supervisor</span>
         </div>
 
-        <section class="sup-panel sup-history" aria-label="Historial de turnos cerrados">
-          <div class="sec-h tight">
-            <span class="tag">HISTORIAL</span>
-            <h2>Últimos turnos cerrados (${store.history.length} / ${MAX_HISTORY})</h2>
-            <span class="sub">Almacenado localmente en este dispositivo</span>
-          </div>
-          ${store.history.length
-            ? `<div class="sup-log-list">
-                ${store.history
-                  .map(
-                    (h) => `
-                    <div class="sup-log-item">
-                      <div class="sup-log-main">
-                        <b>${esc(h.fecha)} · ${esc(h.maquina || "—")} · ${esc(h.sku || "Sin SKU")}</b>
-                        <span class="pill ${oeeTone(h.oee)}">OEE ${fmtPct(h.oee)}</span>
-                        <small>Disp ${fmtPct(h.disponibilidad)} · Rend ${fmtPct(h.rendimiento)} · Cal ${fmtPct(h.calidad)} · Paros ${num(h.paroMin)} min · Mermas ${h.mermaUnid} u. · OK ${h.goodUnits} u.${h.synced ? " · Sincronizado" : ""}</small>
-                      </div>
-                      <button class="btn-mini ghost" type="button" data-del-hist="${esc(h.id)}" aria-label="Eliminar registro">Quitar</button>
-                    </div>`
-                  )
-                  .join("")}
-              </div>`
-            : `<p class="sup-empty">Todavía no has cerrado turnos en este dispositivo.</p>`}
-        </section>`;
+        <div class="sup-hist-filters" role="group" aria-label="Filtrar historial por supervisor">
+          ${["Todos", ...SUPERVISORES]
+            .map(
+              (name) =>
+                `<button class="pill-btn${filterSup === name ? " active" : ""}" type="button" data-hist-filter="${esc(name)}">${esc(name)}</button>`
+            )
+            .join("")}
+        </div>
+
+        <div id="sup-hist-box">
+          ${renderHistoryInner()}
+        </div>
+
+        <p class="note sup-hist-note">Referencia rápida del turno. El OEE oficial de planta es gestionado por Mejora Continua Pamco.</p>
+      </section>`;
+
+    wrap.querySelectorAll("img").forEach(bindFotoFallback);
   };
 
-  // Delegación de eventos sobre el contenedor de supervisor (se libera solo al cambiar de vista)
-  const onClick = async (e) => {
-    if (e.target.closest("[data-turno-apply]")) {
-      const cfg = getTurnoConfig();
-      store.current.plannedMin = Math.max(30, Math.round((Number(cfg.horas) || 7.2) * 60));
-      saveStore(store);
-      draw();
-      toast(`Duración de turno actualizada a ${store.current.plannedMin} min`);
-      return;
-    }
-
-    const delParo = e.target.closest("[data-del-paro]");
-    if (delParo) {
-      const id = delParo.dataset.delParo;
-      store.current.paros = store.current.paros.filter((p) => p.id !== id);
-      saveStore(store);
-      draw();
-      return;
-    }
-
-    const delMerma = e.target.closest("[data-del-merma]");
-    if (delMerma) {
-      const id = delMerma.dataset.delMerma;
-      store.current.mermas = store.current.mermas.filter((m) => m.id !== id);
-      saveStore(store);
-      draw();
-      return;
-    }
-
-    const delHist = e.target.closest("[data-del-hist]");
-    if (delHist) {
-      const id = delHist.dataset.delHist;
-      store.history = store.history.filter((h) => h.id !== id);
-      saveStore(store);
-      draw();
-      return;
-    }
-
-    if (e.target.closest("[data-close-shift]")) {
-      const cur = store.current;
-      const { totalParoMin, totalMermaUnid, oee, bolsasOk } = computeTotals(cur);
-      const snapshot = {
-        id: uid(),
-        closedAt: new Date().toISOString(),
-        fecha: cur.fecha,
-        maquina: cur.maquina,
-        layout: cur.layout,
-        sku: cur.sku,
-        plannedMin: cur.plannedMin,
-        totalUnits: Math.round(cur.totalUnits || 0),
-        goodUnits: oee.goodUnits,
-        paroMin: totalParoMin,
-        mermaUnid: totalMermaUnid,
-        bolsasOk,
-        disponibilidad: oee.disponibilidad,
-        rendimiento: oee.rendimiento,
-        calidad: oee.calidad,
-        oee: oee.oee,
-        paros: cur.paros.slice(),
-        mermas: cur.mermas.slice(),
-        synced: false
-      };
-      store.history = [snapshot, ...store.history].slice(0, MAX_HISTORY);
-      store.current.totalUnits = 0;
-      store.current.paros = [];
-      store.current.mermas = [];
-      syncNotice = { type: "ok", text: `Turno ${snapshot.fecha} guardado en el historial local (${store.history.length}/${MAX_HISTORY}).` };
-      saveStore(store);
-      draw();
-      toast("Turno cerrado y guardado en historial");
-      return;
-    }
-
-    if (e.target.closest("[data-sync-sheets]")) {
-      if (!isAuthenticated()) {
-        syncNotice = {
-          type: "warn",
-          text: "Inicia sesión con tu PIN (admin, supervisor o molinero) desde \"+ Agregar SKU\" o \"Editar\" en cualquier ficha antes de sincronizar a Google Sheets."
-        };
-        draw();
-        toast("Inicia sesión con tu PIN para sincronizar el turno");
-        return;
-      }
-
-      const cur = store.current;
-      const { totalParoMin, totalMermaUnid, oee, bolsasOk } = computeTotals(cur);
-      const payload = {
-        fecha: cur.fecha,
-        turno_horas: round1(cur.plannedMin / 60),
-        maquina: cur.maquina,
-        layout: cur.layout,
-        sku: cur.sku,
-        disponibilidad_pct: oee.disponibilidad,
-        rendimiento_pct: oee.rendimiento,
-        calidad_pct: oee.calidad,
-        oee_pct: oee.oee,
-        paro_min: totalParoMin,
-        merma_unid: totalMermaUnid,
-        bolsas_ok: bolsasOk ?? 0,
-        detalle_json: JSON.stringify({
-          paros: cur.paros,
-          mermas: cur.mermas,
-          totalUnits: Math.round(cur.totalUnits || 0),
-          goodUnits: oee.goodUnits,
-          idealCycleSec: cur.idealCycleSec,
-          cavidades: cur.cavidades
-        })
-      };
-
-      isSyncing = true;
-      syncNotice = { type: "", text: "" };
-      draw();
-      try {
-        const res = await logTurnoOee(payload);
-        if (res && res.ok) {
-          syncNotice = { type: "ok", text: "Turno sincronizado correctamente en la hoja TURNOS de Google Sheets." };
-          toast("Turno sincronizado a Sheets");
-        } else {
-          syncNotice = { type: "bad", text: (res && res.message) || "No se pudo sincronizar el turno. Verifica tu sesión y Apps Script v3.0." };
-          toast("Error al sincronizar turno");
+  const refreshRemoteHistory = () => {
+    loadingRemote = true;
+    fetchTurnosLive()
+      .then((res) => {
+        if (!wrap.isConnected) return;
+        loadingRemote = false;
+        if (res && Array.isArray(res.turnos)) {
+          remoteHistory = res.turnos.map(normalizeRemoteTurno).filter(Boolean);
         }
-      } catch (err) {
-        syncNotice = { type: "bad", text: `Error de red al sincronizar turno: ${err?.message || err}` };
-        toast("Sin conexión con Google Sheets");
-      } finally {
-        isSyncing = false;
-        draw();
-      }
-    }
-  };
-
-  const onChange = (e) => {
-    const id = e.target.id;
-    if (id === "sup-fecha") {
-      store.current.fecha = e.target.value || todayIso();
-      saveStore(store);
-    } else if (id === "sup-maquina") {
-      store.current.maquina = e.target.value;
-      const list = getMaqFichas(store.current.maquina);
-      if (list.length > 0) applyFichaDefaults(store.current, list[0]);
-      else {
-        store.current.skuId = "";
-        store.current.sku = "";
-        store.current.layout = "";
-      }
-      saveStore(store);
-      draw();
-    } else if (id === "sup-sku") {
-      const f = activeFichas.find((x) => x.id === e.target.value);
-      if (f) applyFichaDefaults(store.current, f);
-      else {
-        store.current.skuId = "";
-        store.current.sku = "";
-        store.current.pesoG = 0;
-        store.current.envasesPorBolsa = 0;
-      }
-      saveStore(store);
-      draw();
-    }
-  };
-
-  const onInput = (e) => {
-    const id = e.target.id;
-    if (id === "sup-planned") {
-      store.current.plannedMin = Math.max(1, Number(e.target.value) || 0);
-    } else if (id === "sup-ciclo") {
-      store.current.idealCycleSec = Math.max(0, Number(e.target.value) || 0);
-    } else if (id === "sup-cav") {
-      store.current.cavidades = Math.max(1, Math.round(Number(e.target.value) || 1));
-    } else if (id === "sup-total") {
-      store.current.totalUnits = Math.max(0, Math.round(Number(e.target.value) || 0));
-    } else {
-      return;
-    }
-    saveStore(store);
-    updateKpisAndDerived();
-  };
-
-  const onSubmit = (e) => {
-    if (e.target.id === "sup-paro-form") {
-      e.preventDefault();
-      const cat = $("#sup-paro-cat", wrap)?.value || "Otro";
-      const min = Number($("#sup-paro-min", wrap)?.value);
-      const nota = ($("#sup-paro-nota", wrap)?.value || "").trim();
-      if (!Number.isFinite(min) || min <= 0) {
-        toast("Ingresa una duración de paro válida (> 0 min)");
-        return;
-      }
-      store.current.paros.unshift({ id: uid(), categoria: cat, min: round1(min), nota });
-      saveStore(store);
-      draw();
-      toast(`Paro registrado: ${cat} (${num(round1(min))} min)`);
-      return;
-    }
-
-    if (e.target.id === "sup-merma-form") {
-      e.preventDefault();
-      const motivo = $("#sup-merma-motivo", wrap)?.value || "Otro";
-      const rawVal = Number($("#sup-merma-val", wrap)?.value);
-      const unit = $("#sup-merma-unit", wrap)?.value || "unid";
-      const nota = ($("#sup-merma-nota", wrap)?.value || "").trim();
-      if (!Number.isFinite(rawVal) || rawVal <= 0) {
-        toast("Ingresa una cantidad de merma válida (> 0)");
-        return;
-      }
-      let unidades = Math.round(rawVal);
-      if (unit === "kg") {
-        if (!(store.current.pesoG > 0)) {
-          toast("El SKU no tiene peso (g) definido para convertir kg");
-          return;
-        }
-        unidades = Math.max(1, Math.round((rawVal * 1000) / store.current.pesoG));
-      }
-      store.current.mermas.unshift({
-        id: uid(),
-        motivo,
-        unidades,
-        inputVal: rawVal,
-        inputUnit: unit,
-        nota
+        const box = $("#sup-hist-box", wrap);
+        if (box) box.innerHTML = renderHistoryInner();
+      })
+      .catch(() => {
+        if (!wrap.isConnected) return;
+        loadingRemote = false;
+        const box = $("#sup-hist-box", wrap);
+        if (box) box.innerHTML = renderHistoryInner();
       });
-      saveStore(store);
+  };
+
+  const executeSave = async () => {
+    const sup = getActiveSupervisor();
+    const toSave = activeItems
+      .map((item) => {
+        const bolsasOk = getValForItem(item);
+        const m = calculateEficienciaBolsas({
+          bolsasHechas: bolsasOk,
+          metaBolsas: item.metaBolsas,
+          envasesPorBolsa: item.envasesPorBolsa,
+          pesoG: item.pesoG,
+          horasTurno
+        });
+        return { item, bolsasOk, m };
+      })
+      .filter((x) => x.bolsasOk > 0);
+
+    if (!toSave.length) {
+      toast("Carga bolsas en al menos una máquina antes de guardar");
+      return;
+    }
+
+    const records = toSave.map(({ item, bolsasOk, m }) => ({
+      fecha,
+      turno_horas: round1(horasTurno),
+      maquina: item.maquina,
+      layout: item.layout,
+      sku: item.sku,
+      supervisor: sup,
+      bolsas_ok: bolsasOk,
+      bolsas_meta: m.metaBolsas,
+      eficiencia_pct: m.eficienciaPct,
+      disponibilidad_pct: m.eficienciaPct,
+      rendimiento_pct: m.eficienciaPct,
+      calidad_pct: 100,
+      oee_pct: m.eficienciaPct,
+      paro_min: 0,
+      merma_unid: 0,
+      detalle_json: JSON.stringify({
+        supervisor: sup,
+        bolsas_ok: bolsasOk,
+        bolsas_meta: m.metaBolsas,
+        eficiencia_pct: m.eficienciaPct,
+        delta_bolsas: m.deltaBolsas,
+        envases: m.envases,
+        kg_est: m.kgEst,
+        horas_turno: round1(horasTurno)
+      })
+    }));
+
+    isSaving = true;
+    notice = { type: "", text: "" };
+    draw();
+
+    try {
+      const res = await saveSupervisorProduccionBatch(records);
+      if (res && res.ok) {
+        const nowIso = new Date().toISOString();
+        const localEntries = records.map((r) => ({
+          id: uid(),
+          fecha: r.fecha,
+          supervisor: r.supervisor,
+          maquina: r.maquina,
+          layout: r.layout,
+          sku: r.sku,
+          bolsas_ok: r.bolsas_ok,
+          bolsas_meta: r.bolsas_meta,
+          eficiencia_pct: r.eficiencia_pct,
+          closedAt: nowIso,
+          source: "local"
+        }));
+        localHistory = [...localEntries, ...localHistory].slice(0, MAX_HISTORY);
+        saveLocalHistory(localHistory);
+
+        // Limpiar borrador de las máquinas guardadas
+        for (const { item } of toSave) {
+          delete draft[item.id];
+        }
+        saveDraft(draft);
+
+        notice = {
+          type: "ok",
+          text: `Producción guardada para ${sup} (${records.length} ${records.length === 1 ? "máquina" : "máquinas"}).`
+        };
+        toast(`Producción de ${sup} guardada (${records.length})`);
+        refreshRemoteHistory();
+      } else {
+        notice = {
+          type: "bad",
+          text: (res && res.message) || "No se pudo guardar la producción del turno."
+        };
+        toast("Error al guardar producción");
+      }
+    } catch (err) {
+      notice = {
+        type: "bad",
+        text: `Error al guardar producción: ${err?.message || err}`
+      };
+      toast("No se pudo conectar con Google Sheets");
+    } finally {
+      isSaving = false;
       draw();
-      toast(`Merma registrada: ${unidades} unid. (${motivo})`);
     }
   };
 
-  wrap.addEventListener("click", onClick);
-  wrap.addEventListener("change", onChange);
-  wrap.addEventListener("input", onInput);
-  wrap.addEventListener("submit", onSubmit);
+  const handleSaveClick = () => {
+    const anyLoaded = activeItems.some((item) => getValForItem(item) > 0);
+    if (!anyLoaded) {
+      toast("Carga bolsas en al menos una máquina antes de guardar");
+      return;
+    }
+
+    if (!isSupervisorSelected()) {
+      toast("Elige el supervisor de turno (Denar, Fabricio o Jaime) para guardar");
+      openTurnoSelectorModal({
+        dismissible: true,
+        onSelect: (chosen) => {
+          if (chosen && SUPERVISORES.includes(chosen)) {
+            if (!hasSupervisorPinSession()) {
+              openSupervisorPinModal(() => executeSave());
+            } else {
+              executeSave();
+            }
+          }
+        }
+      });
+      return;
+    }
+
+    if (!hasSupervisorPinSession()) {
+      openSupervisorPinModal(() => executeSave());
+      return;
+    }
+
+    executeSave();
+  };
+
+  wrap.addEventListener("click", (e) => {
+    if (e.target.closest("#sup-change-turno")) {
+      openTurnoSelectorModal({ dismissible: true });
+      return;
+    }
+
+    const filterBtn = e.target.closest("[data-hist-filter]");
+    if (filterBtn) {
+      filterSup = filterBtn.dataset.histFilter || "Todos";
+      wrap.querySelectorAll("[data-hist-filter]").forEach((b) => {
+        b.classList.toggle("active", b === filterBtn);
+      });
+      const box = $("#sup-hist-box", wrap);
+      if (box) box.innerHTML = renderHistoryInner();
+      return;
+    }
+
+    const stdBtn = e.target.closest("[data-mm-std]");
+    if (stdBtn) {
+      const id = stdBtn.dataset.mmStd;
+      const item = activeItems.find((x) => x.id === id);
+      if (!item || !(item.metaBolsas > 0)) return;
+      draft[id] = item.metaBolsas;
+      saveDraft(draft);
+      const input = wrap.querySelector(`[data-mm-input="${CSS.escape(id)}"]`);
+      if (input) input.value = String(item.metaBolsas);
+      updateGlobalAndCardLive(id);
+      return;
+    }
+
+    const incBtn = e.target.closest("[data-mm-inc]");
+    if (incBtn) {
+      const id = incBtn.dataset.mmInc;
+      const next = Math.max(0, (Math.floor(Number(draft[id])) || 0) + 1);
+      draft[id] = next;
+      saveDraft(draft);
+      const input = wrap.querySelector(`[data-mm-input="${CSS.escape(id)}"]`);
+      if (input) input.value = String(next);
+      updateGlobalAndCardLive(id);
+      return;
+    }
+
+    const decBtn = e.target.closest("[data-mm-dec]");
+    if (decBtn) {
+      const id = decBtn.dataset.mmDec;
+      const next = Math.max(0, (Math.floor(Number(draft[id])) || 0) - 1);
+      draft[id] = next;
+      saveDraft(draft);
+      const input = wrap.querySelector(`[data-mm-input="${CSS.escape(id)}"]`);
+      if (input) input.value = String(next);
+      updateGlobalAndCardLive(id);
+      return;
+    }
+
+    if (e.target.closest("[data-save-all]")) {
+      handleSaveClick();
+    }
+  });
+
+  wrap.addEventListener("input", (e) => {
+    const input = e.target.closest("[data-mm-input]");
+    if (!input) return;
+    const id = input.dataset.mmInput;
+    const val = Math.max(0, Math.floor(Number(input.value) || 0));
+    draft[id] = val;
+    saveDraft(draft);
+    // Actualiza KPIs y tarjeta en vivo sin re-renderizar ni perder el foco del input
+    updateGlobalAndCardLive(id);
+  });
+
+  wrap.addEventListener("change", (e) => {
+    if (e.target.id === "sup-fecha") {
+      fecha = e.target.value || todayIso();
+    }
+  });
 
   draw();
+  refreshRemoteHistory();
 }

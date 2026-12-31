@@ -1,10 +1,19 @@
 import { $, esc, num, n1, stats, toast } from "./bloques.js";
 import { openModal, closeModal } from "./modal.js";
 import { getTurnoConfig, onTurnoConfigChange } from "./turno-config.js";
+import {
+  saveCicloMedidoInSheets,
+  clearCicloMedidoInSheets,
+  fetchCiclosMedidosLive
+} from "./nuevo-sku/sku-api.js";
 
 const vib = (pat = 30) => {
   try { if (navigator.vibrate) navigator.vibrate(pat); } catch (e) {}
 };
+
+function buildCicloKey(layout, sku) {
+  return `${String(layout || "").trim().toLowerCase()}::${String(sku || "").trim().toLowerCase()}`;
+}
 
 function esSinEstandar(f) {
   return f.layout === "pet-1" || !(f.ciclo > 0);
@@ -194,11 +203,15 @@ function buildPanelInner(f) {
     ? ` · ${saved.vueltas} vueltas${saved.descartadas > 0 ? ` (${saved.descartadas} desc.)` : ""}`
     : "";
 
+  const sharedTag = saved.shared
+    ? ` <span class="andon-shared-tag" title="Ciclo medido compartido en planta">Compartido</span>`
+    : "";
+
   return `
     <div class="andon ${ev.clase}">
       <div class="andon-top">
         <span class="pill ${ev.clase}">${ev.etiqueta}</span>
-        <span class="andon-meta">Medido · ${formatHora(saved.ts)}${multiMeta}</span>
+        <span class="andon-meta">Medido · ${formatHora(saved.ts)}${multiMeta}${sharedTag}</span>
         <div class="andon-acts" data-no-export="true">
           <button class="pill-btn" type="button" data-crono="open">⏱ Volver a medir</button>
           <button class="pill-btn" type="button" data-crono="clear" aria-label="Borrar medición">✕</button>
@@ -279,6 +292,32 @@ export function bindCronoPanel(f) {
     if (loadSaved(f.id)) refreshHost(false);
   });
 
+  // Sincronización en segundo plano del ciclo medido compartido
+  fetchCiclosMedidosLive()
+    .then((res) => {
+      if (!res || !host.isConnected) return;
+      const key = buildCicloKey(f.layout, f.sku);
+      const entry = res.ciclosByKey?.[key] || res.ciclosById?.[f.id] || null;
+      if (!entry || !(Number(entry.ciclo_medido) > 0)) return;
+      const local = loadSaved(f.id);
+      const remoteCiclo = +Number(entry.ciclo_medido).toFixed(1);
+      const remoteTs = entry.timestamp ? Date.parse(entry.timestamp) || Date.now() : Date.now();
+      const differs =
+        !local ||
+        Math.abs(Number(local.ciclo) - remoteCiclo) > 0.05 ||
+        !local.shared;
+      if (differs) {
+        saveCiclo(f.id, remoteCiclo, {
+          ts: remoteTs,
+          vueltas: Number(entry.vueltas) || 1,
+          descartadas: Number(entry.descartadas) || 0,
+          shared: true
+        });
+        refreshHost(false);
+      }
+    })
+    .catch(() => {});
+
   host.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-crono]");
     if (!btn) return;
@@ -289,6 +328,7 @@ export function bindCronoPanel(f) {
       clearCiclo(f.id);
       refreshHost(false);
       toast("Medición eliminada");
+      clearCicloMedidoInSheets({ id: f.id, layout: f.layout, sku: f.sku }).catch(() => {});
     }
   });
 }
@@ -631,11 +671,29 @@ function openCronoModal(f, onSaved) {
           promedio: resumenActual.promedio,
           descartadas: resumenActual.descartadasIdx.length
         }
-      : { vueltas: 1 };
-    saveCiclo(f.id, medidoActual, meta);
+      : { vueltas: 1, descartadas: 0 };
+    const valorGuardado = medidoActual;
+    saveCiclo(f.id, valorGuardado, { ...meta, shared: false });
     close();
     if (onSaved) onSaved();
-    toast("Ciclo real guardado");
+
+    saveCicloMedidoInSheets({
+      id: f.id,
+      layout: f.layout,
+      maquina: f.maquina,
+      sku: f.sku,
+      ciclo_medido: valorGuardado,
+      vueltas: meta.vueltas || 1,
+      descartadas: meta.descartadas || 0
+    })
+      .then(() => {
+        saveCiclo(f.id, valorGuardado, { ...meta, shared: true });
+        if (onSaved) onSaved();
+        toast("Ciclo medido guardado y compartido");
+      })
+      .catch(() => {
+        toast("Ciclo guardado en este equipo (pendiente de red)");
+      });
   });
 
   $("#crono-x", ov).addEventListener("click", close);
