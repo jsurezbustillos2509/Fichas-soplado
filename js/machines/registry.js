@@ -18,18 +18,49 @@ export const HMI_URLS = Object.fromEntries(
   MACHINES.map((m) => [m.layout, m.csvUrl])
 );
 
+export const PROCESS_MACHINES = {
+  sopladora: [
+    ...MACHINES.filter((m) => m.categoria === "sopladora").map((m) => ({
+      layout: m.layout,
+      maquina: m.maquina,
+      categoria: "sopladora",
+      implemented: true,
+      hmiDefault: m.hmiDefault
+    })),
+    { layout: "qcm-55", maquina: "QCM-55", categoria: "sopladora", implemented: false, hmiDefault: "" },
+    { layout: "rogeflex-2", maquina: "ROGEFLEX-2", categoria: "sopladora", implemented: false, hmiDefault: "" },
+    { layout: "rogeflex-3", maquina: "ROGEFLEX-3", categoria: "sopladora", implemented: false, hmiDefault: "" },
+    { layout: "qcm-45", maquina: "QCM-45", categoria: "sopladora", implemented: false, hmiDefault: "" }
+  ],
+  pet: [
+    ...MACHINES.filter((m) => m.categoria === "pet").map((m) => ({
+      layout: m.layout,
+      maquina: m.maquina,
+      categoria: "pet",
+      implemented: true,
+      hmiDefault: m.hmiDefault
+    })),
+    { layout: "pet-2", maquina: "PET-2", categoria: "pet", implemented: false, hmiDefault: "" },
+    { layout: "pet-3", maquina: "PET-3", categoria: "pet", implemented: false, hmiDefault: "" },
+    { layout: "pet-4", maquina: "PET-4", categoria: "pet", implemented: false, hmiDefault: "" },
+    { layout: "pet-5", maquina: "PET-5", categoria: "pet", implemented: false, hmiDefault: "" }
+  ],
+  inyeccion: [],
+  extrusora: []
+};
+
 export const CATEGORIAS = [
   {
     id: "sopladora",
     titulo: "SOPLADORA",
-    subtitulo: "Extrusión-soplado PEAD (QCM-75, QCM-75-1, BEKUM)",
+    subtitulo: "Extrusión-soplado PEAD (QCM-75-1, QCM-75, BEKUM · previstas: QCM-55, ROGEFLEX-2/3, QCM-45)",
     color: "#15803D",
     layouts: MACHINES.filter((m) => m.categoria === "sopladora").map((m) => m.layout)
   },
   {
     id: "pet",
     titulo: "PET",
-    subtitulo: "Sopladora PET semiautomática · 1 molde × 2 cavidades",
+    subtitulo: "Sopladoras PET (PET-1 activa · previstas: PET-2..PET-5)",
     color: "#0284C7",
     layouts: MACHINES.filter((m) => m.categoria === "pet").map((m) => m.layout)
   },
@@ -99,14 +130,14 @@ export const CATEGORY_CAPABILITIES_DEFAULTS = {
   extrusora: {
     processType: "extrusora",
     processLabel: "Extrusión",
-    hasMolinero: true,
+    hasMolinero: false,
     hasCiclo: false,
     hasCronometro: false,
     calcMode: "empirico",
     packUnit: "kg",
     shiftHours: 7.2,
     cycleTolerance: { ...DEFAULT_CYCLE_TOLERANCE },
-    requiredFields: ["maquina", "desc", "pesoG", "foto", "mp1"],
+    requiredFields: ["maquina", "desc", "pesoG", "foto"],
     stations: 1
   }
 };
@@ -121,6 +152,23 @@ function inferCategoriaFromLayout(layoutKey) {
 export function getMachine(layout) {
   const key = String(layout || "").trim().toLowerCase();
   return MACHINE_MAP[key] || null;
+}
+
+export function getMachinesByCategoria(catId, { includePlanned = true } = {}) {
+  const key = String(catId || "").trim().toLowerCase();
+  const list = PROCESS_MACHINES[key] || [];
+  const filtered = includePlanned ? list : list.filter((m) => m.implemented);
+  return filtered.map((m) => ({ ...m }));
+}
+
+export function getCategoriaCapabilities(catId) {
+  const key = String(catId || "").trim().toLowerCase();
+  const base = CATEGORY_CAPABILITIES_DEFAULTS[key] || CATEGORY_CAPABILITIES_DEFAULTS.sopladora;
+  return {
+    ...base,
+    cycleTolerance: { ...base.cycleTolerance },
+    requiredFields: [...base.requiredFields]
+  };
 }
 
 export function getCategoriaByLayout(layout) {

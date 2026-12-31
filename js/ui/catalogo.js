@@ -1,8 +1,9 @@
 import { getMissingFields, isFichaIncompleta, normalizeSearchText } from "../datos.js";
-import { CATEGORIAS } from "../config.js";
+import { CATEGORIAS, getMachinesByCategoria } from "../config.js";
 import { $, esc, num, stats, bindFotoFallback, fotoImgHtml } from "./bloques.js";
 import { openNewSkuFlow, openCloneSkuFlow } from "./nuevo-sku.js";
 import { getMachineSvg } from "./categorias.js";
+import { isActiveSku } from "./smed.js";
 
 const VIEW_KEY = "fp-catalog-view-v2";
 const PAGE_SIZE = 48;
@@ -10,9 +11,11 @@ const SEARCH_DEBOUNCE_MS = 120;
 
 const skuCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 
+let prodChangedCleanup = null;
+
 const filt = {
   maq: "",
-  estado: "todas", // todas | completas | incompletas | sinfoto
+  estado: "todas", // todas | completas | incompletas | sinfoto | enprod
   sort: "sku",     // sku | recientes | ciclo | peso
   q: "",
   showArchived: false
@@ -86,7 +89,14 @@ function buildSkuMachineMap(fichas) {
 }
 
 export function renderCatalog(fichas, catId = "sopladora") {
+  if (typeof prodChangedCleanup === "function") {
+    prodChangedCleanup();
+    prodChangedCleanup = null;
+  }
+
   const cat = CATEGORIAS.find((c) => c.id === catId) || CATEGORIAS[0];
+  const catMachines = getMachinesByCategoria(cat.id, { includePlanned: true });
+  const plannedMachines = catMachines.filter((m) => m.implemented === false);
   const allCatFichas = fichas.filter((f) => cat.layouts.includes(f.layout));
   const archivedCount = allCatFichas.filter((f) => f.activo === false).length;
   if (archivedCount === 0) filt.showArchived = false;
@@ -109,9 +119,33 @@ export function renderCatalog(fichas, catId = "sopladora") {
   let visibleLimit = PAGE_SIZE;
   let searchTimer = null;
 
-  const totalInc = baseFichas.filter((f) => isFichaIncompleta(f)).length;
-  const totalComp = baseFichas.length - totalInc;
-  const totalSinFoto = baseFichas.filter((f) => !f.foto).length;
+  const isInc = (f) => isFichaIncompleta(f);
+  const inProd = (f) => isActiveSku(f);
+
+  const computeStatusCounts = () => {
+    let totalInc = 0;
+    let totalSinFoto = 0;
+    let totalEnProd = 0;
+    for (const f of baseFichas) {
+      if (isInc(f)) totalInc++;
+      if (!f.foto) totalSinFoto++;
+      if (inProd(f)) totalEnProd++;
+    }
+    return {
+      totalComp: baseFichas.length - totalInc,
+      totalInc,
+      totalSinFoto,
+      totalEnProd
+    };
+  };
+
+  const initialCounts = computeStatusCounts();
+
+  const plannedChipsHtml = plannedMachines.length
+    ? plannedMachines
+        .map((m) => `<span class="chip-mini is-planned" title="Próximamente">${esc(m.maquina)} · Próx.</span>`)
+        .join("")
+    : "";
 
   $("#app").innerHTML = `
     <div class="nav">
@@ -125,6 +159,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
       <div>
         <h1>Catálogo · ${esc(cat.titulo)}</h1>
         <p class="lead">${esc(cat.subtitulo)}</p>
+        ${plannedChipsHtml ? `<div class="cat-planned-row">${plannedChipsHtml}</div>` : ""}
       </div>
       <div class="page-meta">
         <span class="count" id="count" aria-live="polite"></span>
@@ -179,9 +214,10 @@ export function renderCatalog(fichas, catId = "sopladora") {
           <div class="pill-group" role="group" aria-label="Filtrar por estado">
             <span class="pill-grp-lbl">Estado</span>
             <button class="filter-pill${filt.estado === "todas" ? " active" : ""}" type="button" data-est="todas" aria-pressed="${filt.estado === "todas"}">Todas</button>
-            <button class="filter-pill ok${filt.estado === "completas" ? " active" : ""}" type="button" data-est="completas" aria-pressed="${filt.estado === "completas"}">Completas (${totalComp})</button>
-            <button class="filter-pill warn${filt.estado === "incompletas" ? " active" : ""}" type="button" data-est="incompletas" aria-pressed="${filt.estado === "incompletas"}">Incompletas (${totalInc})</button>
-            <button class="filter-pill${filt.estado === "sinfoto" ? " active" : ""}" type="button" data-est="sinfoto" aria-pressed="${filt.estado === "sinfoto"}">Sin foto (${totalSinFoto})</button>
+            <button class="filter-pill ok${filt.estado === "completas" ? " active" : ""}" type="button" data-est="completas" aria-pressed="${filt.estado === "completas"}">Completas (${initialCounts.totalComp})</button>
+            <button class="filter-pill warn${filt.estado === "incompletas" ? " active" : ""}" type="button" data-est="incompletas" aria-pressed="${filt.estado === "incompletas"}">Incompletas (${initialCounts.totalInc})</button>
+            <button class="filter-pill${filt.estado === "sinfoto" ? " active" : ""}" type="button" data-est="sinfoto" aria-pressed="${filt.estado === "sinfoto"}">Sin foto (${initialCounts.totalSinFoto})</button>
+            <button class="filter-pill live-pill${filt.estado === "enprod" ? " active" : ""}" type="button" data-est="enprod" aria-pressed="${filt.estado === "enprod"}">${initialCounts.totalEnProd > 0 ? `<span class="live-dot-sm" aria-hidden="true"></span>` : ""}En producción (${initialCounts.totalEnProd})</button>
             ${archivedCount > 0
               ? `<button class="filter-pill${filt.showArchived ? " active" : ""}" type="button" id="f-archived-toggle" aria-pressed="${filt.showArchived}">Archivados (${archivedCount})</button>`
               : ""}
@@ -196,7 +232,22 @@ export function renderCatalog(fichas, catId = "sopladora") {
 
   const stage = $("#catalog-stage");
 
+  const updateStatusPillCounts = () => {
+    const c = computeStatusCounts();
+    const elComp = document.querySelector('[data-est="completas"]');
+    const elInc = document.querySelector('[data-est="incompletas"]');
+    const elSinFoto = document.querySelector('[data-est="sinfoto"]');
+    const elEnProd = document.querySelector('[data-est="enprod"]');
+    if (elComp) elComp.textContent = `Completas (${c.totalComp})`;
+    if (elInc) elInc.textContent = `Incompletas (${c.totalInc})`;
+    if (elSinFoto) elSinFoto.textContent = `Sin foto (${c.totalSinFoto})`;
+    if (elEnProd) {
+      elEnProd.innerHTML = `${c.totalEnProd > 0 ? `<span class="live-dot-sm" aria-hidden="true"></span>` : ""}En producción (${c.totalEnProd})`;
+    }
+  };
+
   const draw = () => {
+    updateStatusPillCounts();
     if (!cat.layouts.length || !allCatFichas.length) {
       $("#count").textContent = "0 fichas";
       stage.innerHTML = `
@@ -206,6 +257,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
           </div>
           <h3>Categoría ${esc(cat.titulo)} lista para crecer</h3>
           <p>Todavía no hay máquinas ni SKUs registrados en <b>${esc(cat.titulo)}</b>. Cuando ingeniería habilite esta línea, aquí verás sus recetas técnicas.</p>
+          ${plannedChipsHtml ? `<div class="cat-planned-row" style="justify-content:center;margin-bottom:14px">${plannedChipsHtml}</div>` : ""}
           <a class="btn solid" href="#">← Volver a categorías</a>
         </div>`;
       return;
@@ -216,9 +268,10 @@ export function renderCatalog(fichas, catId = "sopladora") {
 
     const filtered = baseFichas.filter((f) => {
       if (filt.maq && f.maquina !== filt.maq) return false;
-      if (filt.estado === "completas" && isFichaIncompleta(f)) return false;
-      if (filt.estado === "incompletas" && !isFichaIncompleta(f)) return false;
+      if (filt.estado === "completas" && isInc(f)) return false;
+      if (filt.estado === "incompletas" && !isInc(f)) return false;
       if (filt.estado === "sinfoto" && f.foto) return false;
+      if (filt.estado === "enprod" && !inProd(f)) return false;
       return matchesTokens(f, tokens);
     });
     const list = sortList(filtered, filt.sort);
@@ -263,7 +316,9 @@ export function renderCatalog(fichas, catId = "sopladora") {
                   const mp = f.preparada?.mp1?.nombre || "";
                   const archived = f.activo === false;
                   const respaldo = showRespaldoBadge(f);
-                  return `<tr class="${archived ? "card-archived" : ""}" style="--d:${Math.min(idx * 12, 180)}ms">
+                  const liveProd = inProd(f);
+                  const rowCls = [archived ? "card-archived" : "", liveProd ? "is-en-produccion" : ""].filter(Boolean).join(" ");
+                  return `<tr class="${rowCls}" style="--d:${Math.min(idx * 12, 180)}ms">
                     <td class="thumb-cell" data-label="Envase">
                       <a href="#${esc(f.id)}" class="tbl-thumb${f.foto ? "" : " ph-empty"}">
                         ${f.foto ? fotoImgHtml(f, { thumb: true, eager: idx < 8, sizes: "56px" }) : `<span>S/F</span>`}
@@ -271,6 +326,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
                     </td>
                     <td class="mono-cell" data-label="SKU">
                       <a class="sku-link" href="#${esc(f.id)}">${esc(f.sku)}</a>
+                      ${liveProd ? `<span class="badge-en-prod"><span class="live-dot-sm" aria-hidden="true"></span>EN PROD.</span>` : ""}
                       ${respaldo ? `<span class="card-priority">Respaldo</span>` : ""}
                       ${archived ? `<span class="chip warn">Archivada</span>` : ""}
                     </td>
@@ -308,11 +364,13 @@ export function renderCatalog(fichas, catId = "sopladora") {
             const master = f.preparada?.master?.nombre;
             const archived = f.activo === false;
             const respaldo = showRespaldoBadge(f);
+            const liveProd = inProd(f);
             const fotoHtml = f.foto
               ? `<div class="ph">${fotoImgHtml(f, { thumb: true, eager: idx < 4, highPriority: idx < 2, sizes: "(max-width:640px) 160px, 260px" })}</div>`
               : `<div class="ph ph-empty"><span>Sin foto</span></div>`;
-            return `<article class="card catalog-card-cv${archived ? " card-archived" : ""}" style="--d:${Math.min(idx * 20, 220)}ms">
+            return `<article class="card catalog-card-cv${archived ? " card-archived" : ""}${liveProd ? " is-en-produccion" : ""}" style="--d:${Math.min(idx * 20, 220)}ms">
               <a class="card-hit" href="#${esc(f.id)}">
+                ${liveProd ? `<span class="badge-en-prod card-live-ribbon"><span class="live-dot-sm" aria-hidden="true"></span>EN PRODUCCIÓN</span>` : ""}
                 ${fotoHtml}
                 <div class="body">
                   <div class="card-top">
@@ -370,7 +428,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
       if (!src) return;
       openCloneSkuFlow(src, null, fichas, (created) => {
         location.hash = created.id;
-      });
+      }, { catId: cat.id });
     }
   });
 
@@ -378,7 +436,7 @@ export function renderCatalog(fichas, catId = "sopladora") {
   const btnNew = $("#btn-new-sku");
   if (btnNew) {
     btnNew.addEventListener("click", () => {
-      openNewSkuFlow(fichas, () => renderCatalog(fichas, cat.id));
+      openNewSkuFlow(fichas, () => renderCatalog(fichas, cat.id), { catId: cat.id });
     });
   }
 
@@ -463,6 +521,21 @@ export function renderCatalog(fichas, catId = "sopladora") {
     filt.showArchived = false;
     renderCatalog(fichas, cat.id);
   });
+
+  const onProdChanged = () => {
+    if (!document.body.contains(stage)) {
+      if (typeof prodChangedCleanup === "function") {
+        prodChangedCleanup();
+        prodChangedCleanup = null;
+      }
+      return;
+    }
+    draw();
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("fp:production-changed", onProdChanged);
+    prodChangedCleanup = () => window.removeEventListener("fp:production-changed", onProdChanged);
+  }
 
   draw();
 }

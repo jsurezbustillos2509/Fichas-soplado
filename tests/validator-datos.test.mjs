@@ -4,8 +4,11 @@ import { normalizeDecimalInput, validateRecetaPayload } from "../js/ui/nuevo-sku
 import {
   buildCompositeId,
   buildLegacyId,
+  normalizeCicloTipo,
   normalizeSearchText,
-  resolveFichaByHash
+  resolveFichaByHash,
+  getMissingFields,
+  isFichaIncompleta
 } from "../js/datos.js";
 import { calculateOee } from "../js/ui/supervisor.js";
 
@@ -231,4 +234,57 @@ test("calculateOee calcula disponibilidad, rendimiento, calidad, oee y acota bor
     goodUnits: 0,
     runMin: 0
   });
+});
+
+test("normalizeCicloTipo y consistencia de getMissingFields / isFichaIncompleta", () => {
+  assert.equal(normalizeCicloTipo("Ciclo real"), "Ciclo real");
+  assert.equal(normalizeCicloTipo("ciclo REAL"), "Ciclo real");
+  assert.equal(normalizeCicloTipo("Ciclo teórico"), "Ciclo estándar");
+  assert.equal(normalizeCicloTipo("Ciclo teorico"), "Ciclo estándar");
+  assert.equal(normalizeCicloTipo("Ciclo estándar"), "Ciclo estándar");
+  assert.equal(normalizeCicloTipo(""), "Ciclo estándar");
+  assert.equal(normalizeCicloTipo(null), "Ciclo estándar");
+
+  // PET completa sin Molinero ni Ciclo, con HMI válido
+  const petCompleta = {
+    id: "sku-pet-001--pet-1",
+    legacyId: "sku-pet-001",
+    sku: "PET-001",
+    layout: "pet-1",
+    maquina: "PET-1",
+    desc: "Botella PET 500ml",
+    ciclo: null,
+    moldes: 1,
+    cavidades: 2,
+    pesoG: 22,
+    envasesPorBolsa: 100,
+    foto: "img/envases/pet.jpg",
+    preparada: { mp1: { kg: null } }
+  };
+  assert.deepEqual(getMissingFields(petCompleta, { id: petCompleta.id, time_c_mould: "2.4" }), []);
+  assert.equal(isFichaIncompleta(petCompleta, { id: petCompleta.id, time_c_mould: "2.4" }), false);
+
+  // PEAD sin HMI explícito -> incluye Parámetros HMI y es consistente con isFichaIncompleta
+  const peadBase = {
+    id: "sku-500128-900--qcm-75-1",
+    legacyId: "sku-500128-900",
+    sku: "500128.900",
+    layout: "qcm-75-1",
+    maquina: "QCM-75-1",
+    desc: "Envase 1L",
+    ciclo: 18.5,
+    moldes: 2,
+    cavidades: 1,
+    pesoG: 45,
+    envasesPorBolsa: 50,
+    foto: "img/envases/500128.900.jpg",
+    preparada: { mp1: { kg: 25 } }
+  };
+  assert.deepEqual(getMissingFields(peadBase, {}), ["Parámetros HMI"]);
+  assert.equal(isFichaIncompleta(peadBase, {}), true);
+  assert.deepEqual(getMissingFields(peadBase, { id: peadBase.id, time1_BLOW: "10" }), []);
+  assert.equal(isFichaIncompleta(peadBase, { id: peadBase.id, time1_BLOW: "10" }), false);
+  // Sin hmiRow ni caché cargado -> no marca Parámetros HMI falsamente
+  assert.deepEqual(getMissingFields(peadBase), []);
+  assert.equal(isFichaIncompleta(peadBase), false);
 });

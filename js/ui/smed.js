@@ -1,8 +1,15 @@
 import { getMachine, getMachineFormSections, getMachineCapabilities } from "../config.js";
-import { loadHmiRow, strOrNull, toNum } from "../datos.js";
+import {
+  loadHmiRow,
+  strOrNull,
+  toNum,
+  setEnProduccionLocal,
+  applyEnProduccionMap
+} from "../datos.js";
 import { getGuiasPlanta } from "../data/guias-planta.js";
 import { $, esc, num, toast } from "./bloques.js";
 import { openModal, closeModal } from "./modal.js";
+import { setEnProduccionInSheets, fetchEnProduccionLive } from "./nuevo-sku/sku-api.js";
 
 const ACTIVE_SKU_KEY = "fp-active-sku-by-layout";
 const SMED_CHECK_PREFIX = "fp-smed-check-v1-";
@@ -28,20 +35,85 @@ function normLayout(layout) {
   return String(layout || "").trim().toLowerCase();
 }
 
-export function getActiveSkuForMachine(layout) {
+function dispatchProductionChanged(detail = {}) {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    try {
+      window.dispatchEvent(new CustomEvent("fp:production-changed", { detail }));
+    } catch (e) {}
+  }
+}
+
+function writeActiveMirrorFromMap(activeByLayout, fichas = []) {
+  const next = {};
+  const byId = new Map((Array.isArray(fichas) ? fichas : []).filter(Boolean).map((f) => [String(f.id), f]));
+  const ts = Date.now();
+  for (const [rawLay, info] of Object.entries(activeByLayout || {})) {
+    const lay = normLayout(rawLay);
+    if (!lay || !info || !info.id) continue;
+    const enriched = byId.get(String(info.id));
+    next[lay] = {
+      id: String(info.id),
+      sku: String(info.sku || enriched?.sku || ""),
+      desc: String(info.desc || enriched?.desc || ""),
+      maquina: String(info.maquina || enriched?.maquina || ""),
+      ts
+    };
+  }
+  const prevRaw = JSON.stringify(readJson(ACTIVE_SKU_KEY, {}) || {});
+  const nextMapCmp = Object.fromEntries(
+    Object.entries(next).map(([k, v]) => [k, v.id])
+  );
+  const prevObj = readJson(ACTIVE_SKU_KEY, {}) || {};
+  const prevMapCmp = Object.fromEntries(
+    Object.entries(prevObj).map(([k, v]) => [k, v && v.id ? String(v.id) : ""])
+  );
+  const mirrorChanged = JSON.stringify(prevMapCmp) !== JSON.stringify(nextMapCmp);
+  if (mirrorChanged || prevRaw === "{}") {
+    writeJson(ACTIVE_SKU_KEY, next);
+  }
+  return mirrorChanged;
+}
+
+export function getActiveSkuForMachine(layout, fichas) {
   const key = normLayout(layout);
   if (!key) return null;
+  if (Array.isArray(fichas) && fichas.length > 0) {
+    const fromFichas = fichas.find(
+      (f) => f && normLayout(f.layout) === key && f.enProduccion === true && f.activo !== false
+    );
+    if (fromFichas) {
+      return {
+        id: String(fromFichas.id),
+        sku: String(fromFichas.sku || ""),
+        desc: String(fromFichas.desc || ""),
+        maquina: String(fromFichas.maquina || ""),
+        layout: key,
+        ficha: fromFichas
+      };
+    }
+  }
   const map = readJson(ACTIVE_SKU_KEY, {}) || {};
-  return map[key] || null;
+  const entry = map[key] || null;
+  if (!entry || !entry.id) return null;
+  const enriched = Array.isArray(fichas)
+    ? fichas.find((f) => f && String(f.id) === String(entry.id))
+    : null;
+  return {
+    ...entry,
+    layout: key,
+    ...(enriched ? { ficha: enriched } : {})
+  };
 }
 
 export function setActiveSkuForMachine(layout, ficha) {
-  const key = normLayout(layout);
+  const key = normLayout(layout || ficha?.layout);
   if (!key) return null;
   const map = readJson(ACTIVE_SKU_KEY, {}) || {};
   if (!ficha || !ficha.id) {
     delete map[key];
     writeJson(ACTIVE_SKU_KEY, map);
+    setEnProduccionLocal(key, null);
+    dispatchProductionChanged({ layout: key, id: null, sku: "", enProduccion: false, replaced: null });
     return null;
   }
   const entry = {
@@ -53,13 +125,145 @@ export function setActiveSkuForMachine(layout, ficha) {
   };
   map[key] = entry;
   writeJson(ACTIVE_SKU_KEY, map);
+  const { replaced } = setEnProduccionLocal(key, ficha);
+  dispatchProductionChanged({
+    layout: key,
+    id: entry.id,
+    sku: entry.sku,
+    enProduccion: true,
+    replaced
+  });
   return entry;
 }
 
 export function isActiveSku(ficha) {
   if (!ficha || !ficha.id) return false;
+  if (ficha.enProduccion === true) return true;
   const active = getActiveSkuForMachine(ficha.layout);
-  return Boolean(active && active.id === String(ficha.id));
+  return Boolean(active && String(active.id) === String(ficha.id));
+}
+
+export function getAllActiveSkus(fichas = []) {
+  const byLayout = new Map();
+  const list = Array.isArray(fichas) ? fichas : [];
+
+  for (const f of list) {
+    if (!f || !f.id || f.activo === false) continue;
+    const key = normLayout(f.layout);
+    if (!key) continue;
+    if (f.enProduccion === true && !byLayout.has(key)) {
+      byLayout.set(key, {
+        id: String(f.id),
+        sku: String(f.sku || ""),
+        desc: String(f.desc || ""),
+        maquina: String(f.maquina || ""),
+        layout: key,
+        ficha: f
+      });
+    }
+  }
+
+  const mirror = readJson(ACTIVE_SKU_KEY, {}) || {};
+  for (const [rawKey, entry] of Object.entries(mirror)) {
+    const key = normLayout(rawKey);
+    if (!key || byLayout.has(key) || !entry || !entry.id) continue;
+    const enriched = list.find((f) => f && String(f.id) === String(entry.id));
+    if (enriched && enriched.activo === false) continue;
+    byLayout.set(key, {
+      id: String(entry.id),
+      sku: String(entry.sku || enriched?.sku || ""),
+      desc: String(entry.desc || enriched?.desc || ""),
+      maquina: String(entry.maquina || enriched?.maquina || ""),
+      layout: key,
+      ...(enriched ? { ficha: enriched } : {})
+    });
+  }
+
+  return Array.from(byLayout.values());
+}
+
+export async function toggleEnProduccion(ficha, fichas = []) {
+  if (!ficha || !ficha.id) {
+    return { ok: false, enProduccion: false, replaced: null, synced: false, error: "Ficha inválida" };
+  }
+
+  const key = normLayout(ficha.layout);
+  const currentlyActive = isActiveSku(ficha);
+  const nextFlag = !currentlyActive;
+
+  // 1) Actualización optimista local (recetasCache + IndexedDB pending + localStorage mirror)
+  const { replaced } = setEnProduccionLocal(key, nextFlag ? ficha : null);
+  const mirror = readJson(ACTIVE_SKU_KEY, {}) || {};
+  if (nextFlag) {
+    mirror[key] = {
+      id: String(ficha.id),
+      sku: String(ficha.sku || ""),
+      desc: String(ficha.desc || ""),
+      maquina: String(ficha.maquina || ""),
+      ts: Date.now()
+    };
+  } else if (mirror[key] && String(mirror[key].id) === String(ficha.id)) {
+    delete mirror[key];
+  }
+  writeJson(ACTIVE_SKU_KEY, mirror);
+
+  dispatchProductionChanged({
+    layout: key,
+    id: String(ficha.id),
+    sku: String(ficha.sku || ""),
+    enProduccion: nextFlag,
+    replaced,
+    synced: false
+  });
+
+  // 2) Sincronizar con Apps Script sin PIN
+  try {
+    const res = await setEnProduccionInSheets({
+      id: ficha.id,
+      sku: ficha.sku,
+      layout: key,
+      en_produccion: nextFlag
+    });
+    const finalReplaced = res && res.replaced !== undefined ? res.replaced : replaced;
+    if (res && res.activeByLayout && typeof res.activeByLayout === "object") {
+      applyEnProduccionMap(res.activeByLayout);
+      writeActiveMirrorFromMap(res.activeByLayout, fichas);
+    }
+    dispatchProductionChanged({
+      layout: key,
+      id: String(ficha.id),
+      sku: String(ficha.sku || ""),
+      enProduccion: nextFlag,
+      replaced: finalReplaced,
+      synced: true
+    });
+    return { ok: true, enProduccion: nextFlag, replaced: finalReplaced, synced: true };
+  } catch (err) {
+    return {
+      ok: true,
+      enProduccion: nextFlag,
+      replaced,
+      synced: false,
+      error: err?.message || "Sin conexión con el servidor"
+    };
+  }
+}
+
+export async function syncEnProduccionLive(fichas = []) {
+  const live = await fetchEnProduccionLive();
+  if (!live || !live.activeByLayout) return false;
+  const cacheChanged = applyEnProduccionMap(live.activeByLayout);
+  const mirrorChanged = writeActiveMirrorFromMap(live.activeByLayout, fichas);
+  const changed = Boolean(cacheChanged || mirrorChanged);
+  if (changed) {
+    dispatchProductionChanged({
+      synced: true,
+      source: "live",
+      activeByLayout: live.activeByLayout,
+      updatedAt: live.updatedAt || null
+    });
+  }
+  return changed;
 }
 
 // ---------------- Helpers de diff SMED ----------------

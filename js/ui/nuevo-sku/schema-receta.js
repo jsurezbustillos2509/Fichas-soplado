@@ -7,9 +7,8 @@ export const PRIORIDAD_OPTIONS = [
 ];
 
 export const CICLO_TIPO_OPTIONS = [
-  { value: "Ciclo real", label: "Ciclo real" },
-  { value: "Ciclo teórico", label: "Ciclo teórico" },
-  { value: "Ciclo estándar", label: "Ciclo estándar" }
+  { value: "Ciclo estándar", label: "Ciclo estándar" },
+  { value: "Ciclo real", label: "Ciclo real" }
 ];
 
 export const BOLSAS_PERIODO_OPTIONS = [
@@ -102,7 +101,7 @@ export function getRecetaFormSections(capabilities = {}, { isEdit = false } = {}
         label: "Tipo de ciclo",
         type: "select",
         options: CICLO_TIPO_OPTIONS,
-        defaultValue: "Ciclo real",
+        defaultValue: "Ciclo estándar",
         scope: "receta"
       }
     );

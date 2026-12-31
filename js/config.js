@@ -4,8 +4,11 @@ import {
   HMI_URLS,
   MACHINES,
   MACHINE_MAP,
+  PROCESS_MACHINES,
   getMachine,
+  getMachinesByCategoria,
   getCategoriaByLayout,
+  getCategoriaCapabilities,
   getMachineFormSections,
   getMachineCapabilities
 } from "./machines/registry.js";
@@ -38,8 +41,11 @@ export {
   HMI_URLS,
   MACHINES,
   MACHINE_MAP,
+  PROCESS_MACHINES,
   getMachine,
+  getMachinesByCategoria,
   getCategoriaByLayout,
+  getCategoriaCapabilities,
   getMachineFormSections,
   getMachineCapabilities
 };

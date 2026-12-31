@@ -5,6 +5,8 @@ import { renderCategorias } from "./ui/categorias.js";
 import { renderCatalog } from "./ui/catalogo.js";
 import { renderFicha } from "./ui/ficha.js";
 import { renderSupervisor } from "./ui/supervisor.js";
+import { renderEnProduccion } from "./ui/en-produccion.js";
+import { getAllActiveSkus, syncEnProduccionLive } from "./ui/smed.js";
 import { closeAllModals, hasOpenModal } from "./ui/modal.js";
 import { skeletonCatalog, skeletonFicha, errorBox } from "./ui/skeleton.js";
 import { openGlobalSearch, bindGlobalSearchHotkeys } from "./ui/buscador.js";
@@ -188,11 +190,51 @@ onSyncUpdate((meta) => {
   }
 });
 
+const enProdBtn = $("#btn-en-produccion");
+const enProdCountEl = $("#en-prod-count");
+let lastLiveProdSyncTs = 0;
+
+function updateEnProdBadge() {
+  const count = getAllActiveSkus(FICHAS).length;
+  if (enProdCountEl) {
+    enProdCountEl.textContent = String(count);
+    enProdCountEl.hidden = count === 0;
+  }
+  if (enProdBtn) {
+    enProdBtn.classList.toggle("has-active", count > 0);
+    enProdBtn.setAttribute(
+      "aria-label",
+      count > 0 ? `Ver SKUs en producción (${count} activos)` : "Ver SKUs en producción"
+    );
+  }
+}
+
+window.addEventListener("fp:production-changed", () => {
+  updateEnProdBadge();
+  if (currentId === "en-produccion") {
+    renderEnProduccion(FICHAS);
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  const now = Date.now();
+  if (now - lastLiveProdSyncTs < 30000) return;
+  lastLiveProdSyncTs = now;
+  syncEnProduccionLive(FICHAS)
+    .then(() => updateEnProdBadge())
+    .catch(() => {});
+});
+
 syncBtn?.addEventListener("click", async () => {
   try {
     syncBtn.disabled = true;
     hideSyncBanner();
     FICHAS = await refreshAllData();
+    syncEnProduccionLive(FICHAS)
+      .then(() => updateEnProdBadge())
+      .catch(() => {});
+    updateEnProdBadge();
     currentId = null;
     route();
     toast("Datos sincronizados con BD_Fichas_Soplado");
@@ -222,6 +264,15 @@ function schedulePrefetchHmi() {
 // ---------------- Enrutador reactivo ----------------
 async function route() {
   const h = (location.hash || "").slice(1);
+  if (h === "en-produccion") {
+    const key = "en-produccion";
+    if (key === currentId) return;
+    currentId = key;
+    closeAllModals({ force: true, restoreFocus: false });
+    window.scrollTo(0, 0);
+    renderEnProduccion(FICHAS);
+    return;
+  }
   if (h === "supervisor") {
     const key = "supervisor";
     if (key === currentId) return;
@@ -289,6 +340,11 @@ async function init() {
     FICHAS = cachedRecetas
       ? await loadRecetas()
       : await conMinimo(loadRecetas(), 280);
+    updateEnProdBadge();
+    lastLiveProdSyncTs = Date.now();
+    syncEnProduccionLive(FICHAS)
+      .then(() => updateEnProdBadge())
+      .catch(() => {});
     route();
     schedulePrefetchHmi();
   } catch (err) {
