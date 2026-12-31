@@ -22,7 +22,7 @@ const CONFIG = {
   },
   GITHUB_RAW_ROOT: "https://raw.githubusercontent.com/jsurezbustillos2509/Fichas-soplado/main/",
   GITHUB_RAW_BASE: "https://raw.githubusercontent.com/jsurezbustillos2509/Fichas-soplado/main/img/envases/",
-  BACKUP_FOLDER_ID: "1SIb_B2WtmmmIeBZjz2Te42QUCyASYkRC",
+  BACKUP_FOLDER_ID: "1Hsu-KRwu7MGo13idRyfIcSOX68fGDbCg",
   BACKUP_PREFIX: "BD_Fichas_Soplado_AUTO_",
   BACKUP_KEEP_COUNT: 8,
   SESSION_TTL_SEC: 1800,
