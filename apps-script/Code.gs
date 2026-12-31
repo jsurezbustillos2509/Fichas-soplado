@@ -30,7 +30,7 @@ const CONFIG = {
   SKU_MAX_LEN: 40,
   MAX_TEXT_LEN: 500,
   MAX_LONG_TEXT_LEN: 1500,
-  RECETAS_EXTRA_HEADERS: ["legacy_id", "prioridad", "activo"],
+  RECETAS_EXTRA_HEADERS: ["legacy_id", "prioridad", "activo", "en_produccion"],
   HISTORIAL_HEADERS: [
     "timestamp", "actor_rol", "action", "id", "sku", "layout",
     "version_prev", "version_new", "changed_count", "changes_json"
@@ -75,11 +75,11 @@ const CAMPOS_TEXTO = new Set([
 const CAMPOS_TEXTO_REGEX = /(_codigo|^agujas_|^herramientas_)/i;
 
 const CAMPOS_BOOL = new Set([
-  "unidad_confirmada", "activo",
+  "unidad_confirmada", "activo", "en_produccion",
   "calef_cuchilla", "calef_turbina_1", "calef_turbina_2", "calef_turbina_3"
 ]);
 
-const ALLOWED_ACTIONS = new Set(["auth", "create", "update", "archive", "log_turno"]);
+const ALLOWED_ACTIONS = new Set(["auth", "set_en_produccion", "create", "update", "archive", "log_turno"]);
 
 const ROLE_PERMISSIONS = {
   admin: new Set(["create", "update", "archive", "log_turno"]),
@@ -89,7 +89,18 @@ const ROLE_PERMISSIONS = {
 
 const PLACEHOLDERS_VACIOS = new Set([".", "-", "—", "n/a", "na"]);
 
-function doGet() {
+function doGet(e) {
+  const action = e && e.parameter ? String(e.parameter.action || "").trim().toLowerCase() : "";
+  if (action === "en_produccion") {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetRecetas = getSheetByNameInsensitive_(ss, CONFIG.HOJA_RECETAS);
+    const activeByLayout = sheetRecetas ? buildActiveByLayout_(sheetRecetas) : {};
+    return jsonOut_({
+      ok: true,
+      activeByLayout: activeByLayout,
+      updatedAt: new Date().toISOString()
+    });
+  }
   return jsonOut_({ ok: true, servicio: "Fichas Soplado API", version: CONFIG.API_VERSION });
 }
 
@@ -318,6 +329,12 @@ function doPost(e) {
       return handleAuth_(payload);
     }
 
+    if (action === "set_en_produccion") {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const hoy = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+      return handleSetEnProduccion_(ss, payload, hoy);
+    }
+
     const auth = verifySession_(payload);
     if (!auth.ok) {
       return jsonOut_({ ok: false, error: auth.error, message: auth.message });
@@ -355,6 +372,135 @@ function doPost(e) {
   }
 }
 
+function isTruthyBool_(val) {
+  if (typeof val === "boolean") return val;
+  if (typeof val === "number") return val === 1;
+  const upper = String(val === null || val === undefined ? "" : val).trim().toUpperCase();
+  return upper === "TRUE" || upper === "VERDADERO" || upper === "1" || upper === "SI" || upper === "SÍ";
+}
+
+function isActivoValue_(val) {
+  const upper = String(val === null || val === undefined ? "" : val).trim().toUpperCase();
+  if (!upper || PLACEHOLDERS_VACIOS.has(upper.toLowerCase())) return true;
+  if (
+    upper === "FALSE" ||
+    upper === "FALSO" ||
+    upper === "0" ||
+    upper === "NO" ||
+    upper === "INACTIVO" ||
+    upper === "ARCHIVADO" ||
+    upper === "ARCHIVADA"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function buildActiveByLayout_(sheetRecetas) {
+  const activeByLayout = {};
+  const lastRow = sheetRecetas.getLastRow();
+  const lastCol = sheetRecetas.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) return activeByLayout;
+
+  const headers = sheetRecetas.getRange(1, 1, 1, lastCol).getValues()[0];
+  const rows = sheetRecetas.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    const obj = rowArrayToObject_(headers, rows[i]);
+    if (!isTruthyBool_(obj.en_produccion)) continue;
+    if (!isActivoValue_(obj.activo)) continue;
+    const lay = String(obj.layout || "").trim().toLowerCase();
+    if (!lay) continue;
+    activeByLayout[lay] = {
+      id: String(obj.id || "").trim(),
+      sku: String(obj.sku || "").trim(),
+      desc: String(obj.desc || "").trim(),
+      maquina: String(obj.maquina || "").trim()
+    };
+  }
+  return activeByLayout;
+}
+
+function handleSetEnProduccion_(ss, payload, hoy) {
+  const src = payload && payload.receta && typeof payload.receta === "object" ? payload.receta : (payload || {});
+  const requestedId = String(payload.id || src.id || "").trim();
+  const skuRaw = String(payload.sku || src.sku || "").trim();
+  const layoutRaw = String(payload.layout || src.layout || "").trim().toLowerCase();
+  const rawFlag = Object.prototype.hasOwnProperty.call(payload, "en_produccion")
+    ? payload.en_produccion
+    : src.en_produccion;
+  const nextFlag = isTruthyBool_(rawFlag);
+
+  const sheetRecetas = getSheetByNameInsensitive_(ss, CONFIG.HOJA_RECETAS);
+  if (!sheetRecetas) {
+    return jsonOut_({
+      ok: false,
+      error: "SHEET_NOT_FOUND",
+      message: "No se encontró la pestaña " + CONFIG.HOJA_RECETAS
+    });
+  }
+
+  const headers = ensureHeaders_(sheetRecetas, CONFIG.RECETAS_EXTRA_HEADERS);
+  const rowIndex = locateRecetaRow_(sheetRecetas, requestedId, skuRaw, layoutRaw);
+  if (rowIndex === -1) {
+    return jsonOut_({
+      ok: false,
+      error: "NOT_FOUND",
+      message: "No se encontró la ficha " + (requestedId || skuRaw) + " para actualizar en_produccion."
+    });
+  }
+
+  const enProdIdx = headers.findIndex(function(h) {
+    return String(h || "").trim().toLowerCase() === "en_produccion";
+  });
+  const enProdCol = enProdIdx + 1;
+
+  const existingReceta = getRowValues_(sheetRecetas, rowIndex);
+  const existingObj = rowArrayToObject_(headers, existingReceta);
+  const resolvedId = String(existingObj.id || requestedId).trim();
+  const resolvedSku = String(existingObj.sku || skuRaw).trim();
+  const resolvedLayout = String(existingObj.layout || layoutRaw).trim().toLowerCase();
+
+  let replaced = null;
+
+  if (nextFlag === true) {
+    const lastRow = sheetRecetas.getLastRow();
+    const lastCol = sheetRecetas.getLastColumn();
+    if (lastRow >= 2 && lastCol >= 1 && enProdCol >= 1) {
+      const allRows = sheetRecetas.getRange(2, 1, lastRow - 1, lastCol).getValues();
+      for (let i = 0; i < allRows.length; i++) {
+        const curRowIndex = i + 2;
+        if (curRowIndex === rowIndex) continue;
+        const rowObj = rowArrayToObject_(headers, allRows[i]);
+        const rowLay = String(rowObj.layout || "").trim().toLowerCase();
+        if (rowLay === resolvedLayout && isTruthyBool_(rowObj.en_produccion)) {
+          sheetRecetas.getRange(curRowIndex, enProdCol, 1, 1).setValues([[false]]);
+          replaced = {
+            id: String(rowObj.id || "").trim(),
+            sku: String(rowObj.sku || "").trim(),
+            layout: rowLay
+          };
+        }
+      }
+    }
+    sheetRecetas.getRange(rowIndex, enProdCol, 1, 1).setValues([[true]]);
+  } else {
+    sheetRecetas.getRange(rowIndex, enProdCol, 1, 1).setValues([[false]]);
+  }
+
+  const activeByLayout = buildActiveByLayout_(sheetRecetas);
+
+  return jsonOut_({
+    ok: true,
+    mode: "set_en_produccion",
+    id: resolvedId,
+    sku: resolvedSku,
+    layout: resolvedLayout,
+    en_produccion: nextFlag,
+    replaced: replaced,
+    activeByLayout: activeByLayout
+  });
+}
+
 function handleCreateOrUpdate_(ss, action, payload, actorRole, hoy) {
   const receta = Object.assign({}, payload.receta || {});
   const hmi = Object.assign({}, payload.hmi || {});
@@ -367,6 +513,13 @@ function handleCreateOrUpdate_(ss, action, payload, actorRole, hoy) {
 
   validateTextLengths_(receta);
   validateTextLengths_(hmi);
+
+  const rawCicloTipo = String(receta.cicloTipo || "").trim();
+  if (/te[oó]rico/i.test(rawCicloTipo)) {
+    receta.cicloTipo = "Ciclo estándar";
+  } else if (action === "create" && !rawCicloTipo && String(receta.ciclo ?? "").trim() !== "") {
+    receta.cicloTipo = "Ciclo estándar";
+  }
 
   const hasFoto = Object.prototype.hasOwnProperty.call(receta, "foto");
   if (action === "create" || hasFoto) {

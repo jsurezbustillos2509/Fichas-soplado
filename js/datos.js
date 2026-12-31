@@ -94,6 +94,10 @@ export function buildCompositeId(sku, layout) {
   return lay ? `${legacy}--${lay}` : legacy;
 }
 
+export function normalizeCicloTipo(raw) {
+  return /real/i.test(String(raw || "")) ? "Ciclo real" : "Ciclo estándar";
+}
+
 // ---------------- Normalización inteligente de fotos (Opción 1) ----------------
 // Traduce automáticamente URLs antiguas de la raíz del repo y nombres sueltos
 // a img/envases/<archivo> sin necesidad de editar BD_Fichas_Soplado.
@@ -441,8 +445,9 @@ function mapRecetaRow(r) {
     hmi: String(r.hmi || "").trim(),
     prioridad,
     activo,
+    enProduccion: toBool(r.en_produccion),
     ciclo: numOrNull(r.ciclo),
-    cicloTipo: String(r.cicloTipo || "Ciclo real").trim(),
+    cicloTipo: normalizeCicloTipo(r.cicloTipo),
     moldes: numOrNull(r.moldes),
     cavidades: numOrNull(r.cavidades),
     pesoG: numOrNull(r.pesoG),
@@ -525,22 +530,43 @@ export function countHmiParams(row) {
   return count;
 }
 
-function getCachedHmiState(layout, id) {
-  if (id && localHmiRows.has(id)) {
-    return { loaded: true, row: localHmiRows.get(id) };
+function findHmiInMap(map, id, legacyId, sku) {
+  if (!map || typeof map.get !== "function") return null;
+  const candidates = [id, legacyId, buildLegacyId(sku)].filter(Boolean);
+  for (const cand of candidates) {
+    if (map.has(cand)) return map.get(cand);
+  }
+  return null;
+}
+
+function getCachedHmiState(layout, id, legacyId, sku) {
+  const candidates = [id, legacyId, buildLegacyId(sku)].filter(Boolean);
+  for (const cand of candidates) {
+    if (localHmiRows.has(cand)) {
+      return { loaded: true, nonEmpty: true, row: localHmiRows.get(cand) };
+    }
   }
   const key = String(layout || "").trim().toLowerCase();
-  if (!key) return { loaded: false, row: null };
+  if (!key) return { loaded: false, nonEmpty: false, row: null };
   if (hmiCache.has(key)) {
-    return { loaded: true, row: hmiCache.get(key).get(id) || null };
+    const map = hmiCache.get(key);
+    return {
+      loaded: true,
+      nonEmpty: map.size > 0,
+      row: findHmiInMap(map, id, legacyId, sku)
+    };
   }
   const stored = readStorageJson(CACHE_HMI_PREFIX + key);
   if (stored && Array.isArray(stored.rows)) {
     const map = new Map(stored.rows.map((r) => [String(r.id).trim(), r]));
     hmiCache.set(key, map);
-    return { loaded: true, row: map.get(id) || null };
+    return {
+      loaded: true,
+      nonEmpty: map.size > 0,
+      row: findHmiInMap(map, id, legacyId, sku)
+    };
   }
-  return { loaded: false, row: null };
+  return { loaded: false, nonEmpty: false, row: null };
 }
 
 export function getMissingFields(f, hmiRow) {
@@ -561,12 +587,28 @@ export function getMissingFields(f, hmiRow) {
   if (hmiRow !== undefined) {
     if (countHmiParams(hmiRow) === 0) missing.push("Parámetros HMI");
   } else {
-    const cached = getCachedHmiState(f.layout, f.id);
-    if (cached.loaded && countHmiParams(cached.row) === 0) {
+    const cached = getCachedHmiState(f.layout, f.id, f.legacyId, f.sku);
+    if (cached.loaded && cached.nonEmpty && countHmiParams(cached.row) === 0) {
       missing.push("Parámetros HMI");
     }
   }
   return missing;
+}
+
+export function recomputeMissingFields() {
+  if (!Array.isArray(recetasCache)) return false;
+  let changed = false;
+  for (const f of recetasCache) {
+    if (!f) continue;
+    const prev = Array.isArray(f._missing) ? f._missing.join("|") : "";
+    const nextArr = getMissingFields(f);
+    const next = nextArr.join("|");
+    if (prev !== next) {
+      f._missing = nextArr;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 export function isFichaIncompleta(f, hmiRow) {
@@ -637,6 +679,53 @@ export function updateRecetaLocal(rawReceta, rawHmi) {
   return mapped;
 }
 
+function mappedToRawRow(m) {
+  return {
+    id: m.id,
+    legacy_id: m.legacyId || buildLegacyId(m.sku),
+    layout: m.layout,
+    sku: m.sku,
+    desc: m.desc,
+    maquina: m.maquina,
+    hmi: m.hmi,
+    ciclo: m.ciclo ?? "",
+    cicloTipo: m.cicloTipo,
+    moldes: m.moldes ?? "",
+    cavidades: m.cavidades ?? "",
+    pesoG: m.pesoG ?? "",
+    bolsas: m.bolsas ?? "",
+    bolsasPeriodo: m.bolsasPeriodo ?? "",
+    envases_por_bolsa: m.envasesPorBolsa ?? "",
+    foto: m.fotoRaw || m.foto || "",
+    fecha: m.fecha,
+    version: m.version,
+    unidad_factor: m.unidad?.factor ?? 0.1,
+    unidad_confirmada: m.unidad?.confirmada ? "TRUE" : "FALSE",
+    leyenda: Array.isArray(m.leyenda) ? m.leyenda.join(" | ") : "",
+    observaciones: m.observaciones || "",
+    mp1_nombre: m.preparada?.mp1?.nombre || "",
+    mp1_codigo: m.preparada?.mp1?.codigo || "",
+    mp1_kg: m.preparada?.mp1?.kg ?? "",
+    mp2_nombre: m.preparada?.mp2?.nombre || "",
+    mp2_codigo: m.preparada?.mp2?.codigo || "",
+    mp2_kg: m.preparada?.mp2?.kg ?? "",
+    master_nombre: m.preparada?.master?.nombre || "",
+    master_codigo: m.preparada?.master?.codigo || "",
+    master_gr: m.preparada?.master?.gr ?? "",
+    molido_min_kg: m.preparada?.molido?.minKg ?? "",
+    molido_max_kg: m.preparada?.molido?.maxKg ?? "",
+    peso_min_g: m.tolerancias?.pesoMinG ?? "",
+    peso_max_g: m.tolerancias?.pesoMaxG ?? "",
+    peso_bruto_g: m.tolerancias?.pesoBrutoG ?? "",
+    temp_tol_c: m.tolerancias?.tempTolC ?? "",
+    variador_a_min: m.tolerancias?.variadorAMin ?? "",
+    variador_a_max: m.tolerancias?.variadorAMax ?? "",
+    prioridad: m.prioridad || "principal",
+    activo: m.activo === false ? "FALSE" : "TRUE",
+    en_produccion: m.enProduccion ? "TRUE" : "FALSE"
+  };
+}
+
 export function archiveRecetaLocal(id) {
   const targetId = String(id || "").trim();
   if (!targetId) return null;
@@ -650,49 +739,7 @@ export function archiveRecetaLocal(id) {
   if (existingRaw) {
     archivedRaw = { ...existingRaw, id: targetId, activo: "FALSE" };
   } else if (existingMapped) {
-    archivedRaw = {
-      id: existingMapped.id,
-      legacy_id: existingMapped.legacyId || buildLegacyId(existingMapped.sku),
-      layout: existingMapped.layout,
-      sku: existingMapped.sku,
-      desc: existingMapped.desc,
-      maquina: existingMapped.maquina,
-      hmi: existingMapped.hmi,
-      ciclo: existingMapped.ciclo ?? "",
-      cicloTipo: existingMapped.cicloTipo,
-      moldes: existingMapped.moldes ?? "",
-      cavidades: existingMapped.cavidades ?? "",
-      pesoG: existingMapped.pesoG ?? "",
-      bolsas: existingMapped.bolsas ?? "",
-      bolsasPeriodo: existingMapped.bolsasPeriodo ?? "",
-      envases_por_bolsa: existingMapped.envasesPorBolsa ?? "",
-      foto: existingMapped.fotoRaw || existingMapped.foto || "",
-      fecha: existingMapped.fecha,
-      version: existingMapped.version,
-      unidad_factor: existingMapped.unidad?.factor ?? 0.1,
-      unidad_confirmada: existingMapped.unidad?.confirmada ? "TRUE" : "FALSE",
-      leyenda: Array.isArray(existingMapped.leyenda) ? existingMapped.leyenda.join(" | ") : "",
-      observaciones: existingMapped.observaciones || "",
-      mp1_nombre: existingMapped.preparada?.mp1?.nombre || "",
-      mp1_codigo: existingMapped.preparada?.mp1?.codigo || "",
-      mp1_kg: existingMapped.preparada?.mp1?.kg ?? "",
-      mp2_nombre: existingMapped.preparada?.mp2?.nombre || "",
-      mp2_codigo: existingMapped.preparada?.mp2?.codigo || "",
-      mp2_kg: existingMapped.preparada?.mp2?.kg ?? "",
-      master_nombre: existingMapped.preparada?.master?.nombre || "",
-      master_codigo: existingMapped.preparada?.master?.codigo || "",
-      master_gr: existingMapped.preparada?.master?.gr ?? "",
-      molido_min_kg: existingMapped.preparada?.molido?.minKg ?? "",
-      molido_max_kg: existingMapped.preparada?.molido?.maxKg ?? "",
-      peso_min_g: existingMapped.tolerancias?.pesoMinG ?? "",
-      peso_max_g: existingMapped.tolerancias?.pesoMaxG ?? "",
-      peso_bruto_g: existingMapped.tolerancias?.pesoBrutoG ?? "",
-      temp_tol_c: existingMapped.tolerancias?.tempTolC ?? "",
-      variador_a_min: existingMapped.tolerancias?.variadorAMin ?? "",
-      variador_a_max: existingMapped.tolerancias?.variadorAMax ?? "",
-      prioridad: existingMapped.prioridad || "principal",
-      activo: "FALSE"
-    };
+    archivedRaw = { ...mappedToRawRow(existingMapped), activo: "FALSE" };
   } else {
     return null;
   }
@@ -709,6 +756,69 @@ export function archiveRecetaLocal(id) {
 
   persistPendingMutations();
   return mapped;
+}
+
+export function setEnProduccionLocal(layout, fichaOrNull) {
+  const layKey = String(layout || fichaOrNull?.layout || "").trim().toLowerCase();
+  if (!layKey) return { replaced: null };
+
+  const targetId = fichaOrNull && fichaOrNull.id ? String(fichaOrNull.id).trim() : null;
+  const until = Date.now() + PENDING_SYNC_TTL_MS;
+  let replaced = null;
+
+  if (Array.isArray(recetasCache)) {
+    for (const f of recetasCache) {
+      if (!f || String(f.layout || "").trim().toLowerCase() !== layKey) continue;
+      const shouldBeActive = Boolean(targetId && f.id === targetId);
+      if (f.enProduccion && !shouldBeActive) {
+        replaced = { id: f.id, sku: f.sku, layout: layKey };
+      }
+      if (Boolean(f.enProduccion) !== shouldBeActive) {
+        f.enProduccion = shouldBeActive;
+        const pendingEntry = localRecetaRows.get(f.id);
+        const baseRaw = (pendingEntry && pendingEntry.row) || recetasRawById.get(f.id) || mappedToRawRow(f);
+        const nextRaw = { ...baseRaw, id: f.id, en_produccion: shouldBeActive ? "TRUE" : "FALSE" };
+        localRecetaRows.set(f.id, { row: nextRaw, pendingSyncUntil: until });
+        recetasRawById.set(f.id, nextRaw);
+      }
+    }
+  } else if (targetId) {
+    const pendingEntry = localRecetaRows.get(targetId);
+    const baseRaw = (pendingEntry && pendingEntry.row) || recetasRawById.get(targetId);
+    if (baseRaw) {
+      const nextRaw = { ...baseRaw, id: targetId, en_produccion: "TRUE" };
+      localRecetaRows.set(targetId, { row: nextRaw, pendingSyncUntil: until });
+      recetasRawById.set(targetId, nextRaw);
+    }
+  }
+
+  persistPendingMutations();
+  return { replaced };
+}
+
+export function applyEnProduccionMap(activeByLayout) {
+  if (!activeByLayout || typeof activeByLayout !== "object") return false;
+  if (!Array.isArray(recetasCache)) return false;
+
+  const normalized = {};
+  for (const [k, v] of Object.entries(activeByLayout)) {
+    const lay = String(k || "").trim().toLowerCase();
+    if (!lay) continue;
+    normalized[lay] = v && v.id ? String(v.id).trim() : null;
+  }
+
+  let changed = false;
+  for (const f of recetasCache) {
+    if (!f) continue;
+    const lay = String(f.layout || "").trim().toLowerCase();
+    const activeId = Object.prototype.hasOwnProperty.call(normalized, lay) ? normalized[lay] : null;
+    const nextFlag = Boolean(activeId && f.id === activeId);
+    if (Boolean(f.enProduccion) !== nextFlag) {
+      f.enProduccion = nextFlag;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // ---------------- Carga RECETAS (stale-while-revalidate) ----------------
@@ -854,6 +964,9 @@ export async function prefetchAllHmi() {
     } catch (e) {
       // Silencioso: prefetch en segundo plano nunca lanza errores al caller
     }
+  }
+  if (recomputeMissingFields()) {
+    emitSync(true);
   }
 }
 

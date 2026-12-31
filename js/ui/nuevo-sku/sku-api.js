@@ -241,3 +241,53 @@ export async function logTurnoOee(turnoPayload) {
   }
   return data;
 }
+
+export async function setEnProduccionInSheets({ id, sku, layout, en_produccion }) {
+  const cleanId = String(id || "").trim();
+  const cleanSku = String(sku || "").trim();
+  const cleanLayout = String(layout || "").trim().toLowerCase();
+  const flag = Boolean(en_produccion);
+
+  // Sin buildAuthPayload: los operarios pueden marcar/desmarcar sin PIN
+  const data = await postAppsScript({
+    action: "set_en_produccion",
+    id: cleanId,
+    sku: cleanSku,
+    layout: cleanLayout,
+    en_produccion: flag
+  });
+  if (!data || !data.ok) {
+    throw toBackendError(data);
+  }
+  return data;
+}
+
+export async function fetchEnProduccionLive() {
+  if (!URL_GUARDAR_SKU || URL_GUARDAR_SKU.includes("PEGA_AQUI")) {
+    return null;
+  }
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+
+  try {
+    const sep = URL_GUARDAR_SKU.includes("?") ? "&" : "?";
+    const res = await fetch(`${URL_GUARDAR_SKU}${sep}action=en_produccion`, {
+      method: "GET",
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.ok || !data.activeByLayout || typeof data.activeByLayout !== "object") {
+      return null;
+    }
+    return {
+      activeByLayout: data.activeByLayout,
+      updatedAt: data.updatedAt || null
+    };
+  } catch (err) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

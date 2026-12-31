@@ -146,3 +146,34 @@ test("No existen ocurrencias de PIN_ADMIN ni de la variable legacy esPet en js/"
     );
   }
 });
+
+test("getMachinesByCategoria, máquinas previstas por proceso y capacidades de extrusora", async () => {
+  const registryPath = path.join(ROOT, "js", "machines", "registry.js");
+  const registry = await import(pathToFileURL(registryPath).href);
+
+  const sopladoraAll = registry.getMachinesByCategoria("sopladora");
+  const sopladoraImpl = registry.getMachinesByCategoria("sopladora", { includePlanned: false });
+  assert.deepEqual(
+    sopladoraImpl.map((m) => m.layout),
+    ["qcm-75-1", "qcm-75", "bekum"]
+  );
+  assert.deepEqual(
+    sopladoraAll.map((m) => m.layout),
+    ["qcm-75-1", "qcm-75", "bekum", "qcm-55", "rogeflex-2", "rogeflex-3", "qcm-45"]
+  );
+  assert.equal(sopladoraAll.filter((m) => m.implemented).length, 3);
+  assert.equal(sopladoraAll.filter((m) => !m.implemented).length, 4);
+
+  const petAll = registry.getMachinesByCategoria("pet");
+  const petImpl = registry.getMachinesByCategoria("pet", { includePlanned: false });
+  assert.deepEqual(petImpl.map((m) => m.layout), ["pet-1"]);
+  assert.deepEqual(petAll.map((m) => m.layout), ["pet-1", "pet-2", "pet-3", "pet-4", "pet-5"]);
+
+  assert.deepEqual(registry.getMachinesByCategoria("inyeccion"), []);
+  assert.deepEqual(registry.getMachinesByCategoria("extrusora"), []);
+
+  const extCaps = registry.getCategoriaCapabilities("extrusora");
+  assert.equal(extCaps.hasMolinero, false);
+  assert.equal(extCaps.requiredFields.includes("mp1"), false);
+  assert.deepEqual(extCaps.requiredFields, ["maquina", "desc", "pesoG", "foto"]);
+});

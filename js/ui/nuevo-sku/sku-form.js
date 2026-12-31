@@ -1,6 +1,9 @@
 import {
   MACHINES,
   getMachine,
+  getMachinesByCategoria,
+  getCategoriaByLayout,
+  getCategoriaCapabilities,
   getMachineCapabilities,
   getMachineFormSections
 } from "../../config.js";
@@ -12,7 +15,8 @@ import {
   loadHmiRow,
   extractFotoFilename,
   buildCanonicalFotoUrl,
-  resolveFotoUrl
+  resolveFotoUrl,
+  normalizeCicloTipo
 } from "../../datos.js";
 import { $, esc, toast } from "../bloques.js";
 import { openModal, closeModal } from "../modal.js";
@@ -60,17 +64,17 @@ function runWithAuth(fn) {
 }
 
 // 1) Crear SKU nuevo desde cero
-export function openNewSkuFlow(fichas, onSaved) {
-  runWithAuth(() => openFormModal({ mode: "create", fichas: fichas || [], onSaved }));
+export function openNewSkuFlow(fichas, onSaved, flowOpts = {}) {
+  runWithAuth(() => openFormModal({ mode: "create", fichas: fichas || [], onSaved, flowOpts }));
 }
 
 // 2) Editar SKU existente
-export function openEditSkuFlow(ficha, hmiRow, onSaved) {
-  runWithAuth(() => openFormModal({ mode: "update", ficha, hmiRow: hmiRow || {}, onSaved }));
+export function openEditSkuFlow(ficha, hmiRow, onSaved, flowOpts = {}) {
+  runWithAuth(() => openFormModal({ mode: "update", ficha, hmiRow: hmiRow || {}, onSaved, flowOpts }));
 }
 
 // 3) Clonar SKU existente (copia receta + HMI y deja listo el código nuevo o respaldo)
-export function openCloneSkuFlow(sourceFicha, sourceHmiRow, fichas, onSaved) {
+export function openCloneSkuFlow(sourceFicha, sourceHmiRow, fichas, onSaved, flowOpts = {}) {
   runWithAuth(async () => {
     let resolvedHmi = sourceHmiRow;
     if (!resolvedHmi || !Object.keys(resolvedHmi).length) {
@@ -87,7 +91,8 @@ export function openCloneSkuFlow(sourceFicha, sourceHmiRow, fichas, onSaved) {
       ficha: sourceFicha,
       hmiRow: resolvedHmi || {},
       fichas: fichas || [],
-      onSaved
+      onSaved,
+      flowOpts
     });
   });
 }
@@ -249,7 +254,28 @@ function openFormModal(opts) {
     }
   }
 
-  const initialCaps = getMachineCapabilities(ficha?.layout || "");
+  const flowOpts = opts.flowOpts || {};
+  const effectiveCatId = (isEdit || isClone) && ficha
+    ? (flowOpts.catId || getCategoriaByLayout(ficha.layout)?.id || null)
+    : (flowOpts.catId || null);
+
+  const catMachines = effectiveCatId
+    ? getMachinesByCategoria(effectiveCatId, { includePlanned: true })
+    : MACHINES.map((m) => ({ ...m, implemented: true }));
+
+  const machineOptionsHtml = effectiveCatId && catMachines.length === 0
+    ? `<option value="" disabled>Sin máquinas disponibles aún</option>`
+    : catMachines
+        .map((m) =>
+          m.implemented === false
+            ? `<option value="${esc(m.layout)}" disabled>${esc(m.maquina)} (Próximamente)</option>`
+            : `<option value="${esc(m.layout)}">${esc(m.maquina)}</option>`
+        )
+        .join("");
+
+  const initialCaps = effectiveCatId
+    ? getCategoriaCapabilities(effectiveCatId)
+    : getMachineCapabilities(ficha?.layout || "");
   const modalTag = isEdit ? "EDITAR / COMPLETAR FICHA" : isClone ? "CLONAR FICHA EXISTENTE" : "NUEVA FICHA DE PROCESO";
   const modalTitle = isEdit
     ? `Editar SKU ${esc(ficha.sku)}`
@@ -307,7 +333,7 @@ function openFormModal(opts) {
                 <label for="f-layout">Máquina * ${isEdit ? "(Bloqueada)" : "(Obligatorio)"}</label>
                 <select id="f-layout" name="layout" data-scope="receta" ${isEdit ? "disabled" : "required"}>
                   <option value="">— Selecciona máquina —</option>
-                  ${MACHINES.map((m) => `<option value="${esc(m.layout)}">${esc(m.maquina)}</option>`).join("")}
+                  ${machineOptionsHtml}
                 </select>
                 <span class="field-err" data-err-for="layout" role="alert" hidden></span>
               </div>
@@ -339,11 +365,11 @@ function openFormModal(opts) {
                 <label for="f-foto">Foto del envase (carpeta <code>img/envases/</code>)</label>
                 <div class="foto-input-row">
                   <div class="foto-input-col">
-                    <div class="foto-field-bar">
-                      <input id="f-foto" name="foto" data-scope="receta" type="text" placeholder="Ej: 500128.320.jpg">
-                      <button class="pill-btn" id="btn-suggest-foto" type="button" hidden>Usar SKU.jpg</button>
+                    <div class="foto-field-bar foto-readonly-wrap">
+                      <input id="f-foto" name="foto" class="foto-readonly" data-scope="receta" type="text" placeholder="Se genera automáticamente desde el SKU" readonly aria-readonly="true">
+                      <span class="foto-auto-badge" title="Asignación automática para evitar errores de nombre">🔒 AUTO</span>
                     </div>
-                    <span class="foto-status" id="foto-status">Se guardará la ruta dentro de img/envases/.</span>
+                    <span class="foto-status" id="foto-status">Se asigna automáticamente como &lt;SKU&gt;.jpg dentro de img/envases/.</span>
                     <span class="field-err" data-err-for="foto" role="alert" hidden></span>
                   </div>
                   <div class="foto-prev-box ph-empty" id="foto-prev-box"><span>Vista</span></div>
@@ -387,7 +413,6 @@ function openFormModal(opts) {
   const skuInput = $("#f-sku", ov);
   const hmiInput = $("#f-hmi", ov);
   const fotoInput = $("#f-foto", ov);
-  const suggestBtn = $("#btn-suggest-foto", ov);
   const fotoStatus = $("#foto-status", ov);
   const fotoPrevBox = $("#foto-prev-box", ov);
   const dupAlert = $("#sku-dup-alert", ov);
@@ -405,7 +430,11 @@ function openFormModal(opts) {
   const getCurrentLayout = () =>
     (isEdit ? String(ficha.layout || "") : layoutSel.value).trim().toLowerCase();
 
-  const getCurrentCaps = () => getMachineCapabilities(getCurrentLayout());
+  const getCurrentCaps = () => {
+    const lay = getCurrentLayout();
+    if (lay) return getMachineCapabilities(lay);
+    return effectiveCatId ? getCategoriaCapabilities(effectiveCatId) : getMachineCapabilities("");
+  };
 
   const readInputValue = (el) => {
     const mode = (el.getAttribute("inputmode") || "").toLowerCase();
@@ -505,21 +534,19 @@ function openFormModal(opts) {
     updateCollapseButtonLabel();
   };
 
-  const updatePhotoPreview = () => {
-    const skuVal = skuInput.value.trim();
-    if (!isEdit && skuVal) {
-      suggestBtn.hidden = false;
-      suggestBtn.textContent = `Usar ${skuVal}.jpg`;
-    } else {
-      suggestBtn.hidden = true;
-    }
+  const syncAutoFoto = () => {
+    const skuVal = (isEdit ? String(ficha?.sku || "") : skuInput.value).trim();
+    fotoInput.value = skuVal ? `${skuVal}.jpg` : "";
+  };
 
+  const updatePhotoPreview = () => {
+    syncAutoFoto();
     const raw = fotoInput.value.trim();
     if (!raw) {
       fotoPrevBox.className = "foto-prev-box ph-empty";
-      fotoPrevBox.innerHTML = "<span>Sin foto</span>";
+      fotoPrevBox.innerHTML = "<span>Sin SKU</span>";
       fotoStatus.className = "foto-status";
-      fotoStatus.textContent = "Opcional. Se guarda en img/envases/ cuando la subas al repo.";
+      fotoStatus.textContent = "Ingresa el Código SKU para asignar automáticamente <SKU>.jpg.";
       return;
     }
 
@@ -554,27 +581,12 @@ function openFormModal(opts) {
       fotoPrevBox.className = "foto-prev-box ph-empty";
       fotoPrevBox.innerHTML = "<span>No hallada</span>";
       fotoStatus.className = "foto-status warn";
-      fotoStatus.textContent = `⚠ Aún no está en img/envases/${resolved.filename}. Se guardará el link listo para cuando la subas.`;
+      fotoStatus.textContent = `⚠ Aún no está en img/envases/${resolved.filename}. Se guardará el link automático listo para cuando la subas.`;
     };
     img.src = resolved.src;
   };
 
   let previewDebounce = null;
-  fotoInput.addEventListener("input", () => {
-    touchedFields.add("foto");
-    clearTimeout(previewDebounce);
-    previewDebounce = setTimeout(updatePhotoPreview, 220);
-  });
-
-  suggestBtn.addEventListener("click", () => {
-    const skuVal = skuInput.value.trim();
-    if (!skuVal) return;
-    fotoInput.value = `${skuVal}.jpg`;
-    touchedFields.add("foto");
-    updatePhotoPreview();
-    updateProgress();
-    runLiveValidation();
-  });
 
   const collectDraftForValidation = () => {
     const layout = getCurrentLayout();
@@ -660,7 +672,9 @@ function openFormModal(opts) {
 
     activeLayout = nextLayout;
     const info = MACHINES.find((m) => m.layout === nextLayout);
-    const caps = getMachineCapabilities(nextLayout);
+    const caps = nextLayout
+      ? getMachineCapabilities(nextLayout)
+      : (effectiveCatId ? getCategoriaCapabilities(effectiveCatId) : getMachineCapabilities(""));
 
     if (info && (!hmiInput.value.trim() || hmiInput.value.trim() === lastAutoHmi)) {
       hmiInput.value = info.hmiDefault;
@@ -736,7 +750,7 @@ function openFormModal(opts) {
       desc: ficha.desc || "",
       hmi: ficha.hmi || "",
       ciclo: ficha.ciclo ?? "",
-      cicloTipo: ficha.cicloTipo || "Ciclo real",
+      cicloTipo: normalizeCicloTipo(ficha.cicloTipo),
       moldes: ficha.moldes ?? "",
       cavidades: ficha.cavidades ?? "",
       pesoG: ficha.pesoG ?? "",
@@ -747,7 +761,7 @@ function openFormModal(opts) {
       peso_max_g: ficha.tolerancias?.pesoMaxG ?? "",
       peso_bruto_g: ficha.tolerancias?.pesoBrutoG ?? "",
       temp_tol_c: ficha.tolerancias?.tempTolC ?? "",
-      foto: isEdit ? extractFotoFilename(ficha.fotoRaw || ficha.foto) : "",
+      foto: isEdit && ficha.sku ? `${String(ficha.sku).trim()}.jpg` : "",
       observaciones: ficha.observaciones || "",
       mp1_nombre: ficha.preparada?.mp1?.nombre || "",
       mp1_codigo: ficha.preparada?.mp1?.codigo || "",
@@ -772,12 +786,15 @@ function openFormModal(opts) {
         el.value = recetaMap[el.name];
       }
     });
+    syncAutoFoto();
   } else {
     rebuildSectionNav();
+    syncAutoFoto();
   }
 
   skuInput.addEventListener("input", () => {
     touchedFields.add("sku");
+    syncAutoFoto();
     runLiveValidation();
     updateProgress();
     clearTimeout(previewDebounce);
@@ -830,10 +847,11 @@ function openFormModal(opts) {
     const hmi = { id, sku };
 
     form.querySelectorAll("[data-scope='receta']").forEach((el) => {
-      if (el.name && el.name !== "layout" && el.name !== "sku") {
+      if (el.name && el.name !== "layout" && el.name !== "sku" && el.name !== "foto") {
         receta[el.name] = readInputValue(el);
       }
     });
+    receta.foto = sku ? `${sku}.jpg` : "";
 
     form.querySelectorAll("[data-scope='hmi']").forEach((el) => {
       if (el.name) hmi[el.name] = readInputValue(el);
@@ -966,13 +984,25 @@ function openFormModal(opts) {
         if (typeof opts.onSaved === "function") opts.onSaved(fichaResult, payload.hmi);
       } catch (err) {
         btnsEl.querySelectorAll("button").forEach((b) => { b.disabled = false; });
-        const needsReauth = err?.code === "UNAUTHORIZED" || err?.code === "INVALID_TOKEN";
+        const errCode = String(err?.code || "").toUpperCase();
+        const needsReauth = errCode === "UNAUTHORIZED" || errCode === "INVALID_TOKEN";
+        const isNetworkError = errCode === "NETWORK_ERROR" || errCode === "TIMEOUT";
+        const badgeText = needsReauth
+          ? "SESIÓN EXPIRADA"
+          : isNetworkError
+            ? "ERROR DE CONEXIÓN"
+            : "ERROR AL GUARDAR";
+        const leadText = needsReauth
+          ? "Vuelve a validar tu PIN e intenta nuevamente."
+          : isNetworkError
+            ? "Verifica tu señal e intenta de nuevo."
+            : "El servidor rechazó el guardado. Revisa el detalle:";
         $("#btn-send-now", confirmBox).textContent = "Reintentar envío";
         statusEl.innerHTML = `
           <div class="empty alert-box" style="text-align:left">
-            <span class="pill bad">${needsReauth ? "SESIÓN EXPIRADA" : "ERROR DE CONEXIÓN"}</span>
-            <p>No se perdió ningún dato escrito. ${needsReauth ? "Vuelve a validar tu PIN e intenta nuevamente." : "Verifica tu señal e intenta de nuevo."}</p>
-            <small>Detalle: ${esc(err?.message || "Error desconocido")}</small>
+            <span class="pill bad">${badgeText}</span>
+            <p>No se perdió ningún dato escrito. ${leadText}</p>
+            <p class="err-detail-prominent"><b>${esc(err?.message || "Error desconocido")}</b></p>
             ${needsReauth ? `<div style="margin-top:8px"><button class="btn solid" id="btn-reauth-send" type="button">Reingresar PIN</button></div>` : ""}
           </div>`;
         $("#btn-reauth-send", statusEl)?.addEventListener("click", () => {

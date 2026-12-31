@@ -1,6 +1,6 @@
 // Service Worker - Fichas de Proceso Soplado (compatible con / y /Fichas-soplado/)
 
-const CACHE_NAME = "fichas-soplado-v4";
+const CACHE_NAME = "fichas-soplado-v5";
 const IMG_CACHE = "fichas-soplado-img-v2";
 const DATA_CACHE = "fichas-soplado-data-v2";
 const ACTIVE_CACHES = new Set([CACHE_NAME, IMG_CACHE, DATA_CACHE]);
@@ -43,6 +43,7 @@ const PRECACHE_ASSETS = [
   "./js/ui/calculadora.js",
   "./js/ui/cronometro.js",
   "./js/ui/smed.js",
+  "./js/ui/en-produccion.js",
   "./js/ui/supervisor.js",
   "./js/ui/exportar.js",
   "./js/ui/nuevo-sku.js",

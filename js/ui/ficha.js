@@ -1,5 +1,5 @@
 import { getCategoriaByLayout, getMachineCapabilities, SHARE_BASE } from "../config.js";
-import { pushRecentId } from "../datos.js";
+import { pushRecentId, normalizeCicloTipo } from "../datos.js";
 import { renderHmiBody, bindHmiInteractions } from "../hmis/index.js";
 import { $, esc, num, dateEs, moldesTxt, toast, bindFotoFallback, fotoImgHtml } from "./bloques.js";
 import { renderOperador, bindOperador, renderMolinero, bindMolinero } from "./calculadora.js";
@@ -11,7 +11,8 @@ import { openModal, closeModal } from "./modal.js";
 import {
   openSmedModal,
   isActiveSku,
-  setActiveSkuForMachine,
+  getActiveSkuForMachine,
+  toggleEnProduccion,
   renderSafetyAndTroubleshooting
 } from "./smed.js";
 
@@ -111,7 +112,7 @@ export function renderFicha(f, hmiRow, allFichas = []) {
             ${isRespaldo ? `<span class="chip card-priority">Respaldo</span>` : ""}
             ${isArchived ? `<span class="chip card-archived">ARCHIVADA</span>` : ""}
             ${f.observaciones ? `<span class="chip plate-chip-obs">${esc(f.observaciones)}</span>` : ""}
-            <button class="active-sku-badge${isActiveSku(f) ? " is-active" : ""}" id="btn-active-sku" type="button" data-no-export="true" aria-pressed="${isActiveSku(f) ? "true" : "false"}">${isActiveSku(f) ? "● EN PRODUCCIÓN" : "Marcar activo en máquina"}</button>
+            <button class="active-sku-badge${isActiveSku(f) ? " is-active" : ""}" id="btn-active-sku" type="button" data-no-export="true" aria-pressed="${isActiveSku(f) ? "true" : "false"}">${isActiveSku(f) ? `<span class="live-dot-sm" aria-hidden="true"></span>EN PRODUCCIÓN` : "Activar en producción"}</button>
           </div>
         </div>
 
@@ -123,7 +124,7 @@ export function renderFicha(f, hmiRow, allFichas = []) {
           </div>
           ${caps.hasCiclo ? `
           <div class="lcd">
-            <small>${esc(f.cicloTipo || "Ciclo real")}</small>
+            <small>${esc(normalizeCicloTipo(f.cicloTipo))}</small>
             <span class="dig${f.ciclo !== null && f.ciclo > 0 ? "" : " dig-pend"}">${f.ciclo !== null && f.ciclo > 0 ? num(f.ciclo) : "Por reg."}</span>
             <span class="u">${f.ciclo !== null && f.ciclo > 0 ? "segundos" : "sin ciclo"}</span>
           </div>` : ""}
@@ -229,17 +230,34 @@ export function renderFicha(f, hmiRow, allFichas = []) {
   });
 
   const activeBadge = $("#btn-active-sku");
-  activeBadge?.addEventListener("click", () => {
-    const nextActive = !isActiveSku(f);
-    setActiveSkuForMachine(f.layout, nextActive ? f : null);
-    activeBadge.classList.toggle("is-active", nextActive);
-    activeBadge.setAttribute("aria-pressed", nextActive ? "true" : "false");
-    activeBadge.textContent = nextActive ? "● EN PRODUCCIÓN" : "Marcar activo en máquina";
-    toast(
-      nextActive
-        ? `${f.sku} marcado como activo en ${f.maquina}`
-        : `${f.sku} desmarcado de producción en ${f.maquina}`
-    );
+  activeBadge?.addEventListener("click", async () => {
+    activeBadge.disabled = true;
+    activeBadge.classList.add("is-busy");
+    try {
+      const res = await toggleEnProduccion(f, allFichas);
+      const isNow = Boolean(res?.enProduccion);
+      activeBadge.classList.toggle("is-active", isNow);
+      activeBadge.setAttribute("aria-pressed", isNow ? "true" : "false");
+      activeBadge.innerHTML = isNow
+        ? `<span class="live-dot-sm" aria-hidden="true"></span>EN PRODUCCIÓN`
+        : "Activar en producción";
+      const offlineNote = res && !res.synced ? " (guardado local; se sincronizará al reconectar)" : "";
+      if (isNow) {
+        const replacedSku = res?.replaced?.sku;
+        toast(
+          replacedSku
+            ? `${f.sku} ahora EN PRODUCCIÓN en ${f.maquina} (reemplazó a ${replacedSku})${offlineNote}`
+            : `${f.sku} ahora EN PRODUCCIÓN en ${f.maquina}${offlineNote}`
+        );
+      } else {
+        toast(`${f.sku} retirado de producción en ${f.maquina}${offlineNote}`);
+      }
+    } catch (err) {
+      toast("No se pudo cambiar el estado de producción");
+    } finally {
+      activeBadge.disabled = false;
+      activeBadge.classList.remove("is-busy");
+    }
   });
 
   $("#btn-smed")?.addEventListener("click", () => {

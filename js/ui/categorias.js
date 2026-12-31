@@ -1,7 +1,8 @@
-import { CATEGORIAS, MACHINES } from "../config.js";
+import { CATEGORIAS, MACHINES, getMachinesByCategoria } from "../config.js";
 import { isFichaIncompleta, getRecentIds } from "../datos.js";
 import { $, esc, num, animateCounters, bindFotoFallback, fotoImgHtml } from "./bloques.js";
 import { openGlobalSearch } from "./buscador.js";
+import { isActiveSku } from "./smed.js";
 
 // Ilustraciones técnicas animadas por tipo de maquinaria (ciclos industriales vivos)
 export function getMachineSvg(catId) {
@@ -143,15 +144,26 @@ export function renderCategorias(fichas) {
   const cardsHtml = CATEGORIAS.map((cat, idx) => {
     const catList = activeFichas.filter((f) => cat.layouts.includes(f.layout));
     const count = catList.length;
+    const enProdCount = catList.filter((f) => isActiveSku(f)).length;
     const catDone = catList.filter((f) => !isFichaIncompleta(f)).length;
     const catPct = count ? Math.round((catDone / count) * 100) : 0;
-    const machineNames = cat.layouts
-      .map((l) => MACHINES.find((m) => m.layout === l)?.maquina || l.toUpperCase());
+    const catMachines = getMachinesByCategoria(cat.id, { includePlanned: true });
+
+    const machineChipsHtml = catMachines.length
+      ? catMachines
+          .map((m) =>
+            m.implemented === false
+              ? `<span class="chip-mini is-planned" title="Próximamente">${esc(m.maquina)}</span>`
+              : `<span class="chip-mini">${esc(m.maquina)}</span>`
+          )
+          .join("")
+      : `<span class="chip-mini muted">Sin máquinas aún</span>`;
 
     return `
-      <a class="cat-card${count === 0 ? " is-empty" : ""}" href="#cat-${esc(cat.id)}" style="--cat-bg:${esc(cat.color)};--d:${idx * 65}ms">
+      <a class="cat-card${count === 0 ? " is-empty" : ""}${enProdCount > 0 ? " has-live-prod" : ""}" href="#cat-${esc(cat.id)}" style="--cat-bg:${esc(cat.color)};--d:${idx * 65}ms">
         <div class="cat-stage">
           <div class="cat-stage-badge">${count > 0 ? `<span class="live-dot"></span>ACTIVA` : "PRÓXIMAMENTE"}</div>
+          ${enProdCount > 0 ? `<div class="cat-live-pill"><span class="live-dot-sm" aria-hidden="true"></span>${enProdCount} en prod.</div>` : ""}
           ${getMachineSvg(cat.id)}
         </div>
         <div class="cat-foot">
@@ -162,9 +174,7 @@ export function renderCategorias(fichas) {
             </div>
             <p class="cat-sub">${esc(cat.subtitulo)}</p>
             <div class="cat-machines">
-              ${machineNames.length
-                ? machineNames.map((n) => `<span class="chip-mini">${esc(n)}</span>`).join("")
-                : `<span class="chip-mini muted">Sin equipos vinculados</span>`}
+              ${machineChipsHtml}
             </div>
             ${count > 0 ? `
               <div class="cat-prog">

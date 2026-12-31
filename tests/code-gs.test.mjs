@@ -214,7 +214,7 @@ function createCodeGsEnv() {
     return JSON.parse(out.getContent());
   };
 
-  const get = () => JSON.parse(sandbox.doGet().getContent());
+  const get = (e) => JSON.parse(sandbox.doGet(e).getContent());
 
   return { sandbox, post, get, sheets, propsStore, cacheStore };
 }
@@ -430,4 +430,116 @@ test("Code.gs v3.0: auth lifecycle, RBAC lockout, create/sanitize/validate, non-
   assert.equal(archiveAudit.actor_rol, "admin");
   assert.equal(archiveAudit.version_prev, "1.1");
   assert.equal(archiveAudit.version_new, "1.2");
+});
+
+test("Code.gs: set_en_produccion sin PIN (exclusividad + desmarcado), doGet(?action=en_produccion) y normalización de cicloTipo", () => {
+  const env = createCodeGsEnv();
+  const recetasSheet = env.sheets.get("Recetas");
+  // Añadir columna cicloTipo y ciclo para probar normalización
+  recetasSheet._rows[0].push("ciclo", "cicloTipo");
+
+  env.sandbox.setupAuthPins("9991", "8882", "7773");
+  const authAdmin = env.post({ action: "auth", pin: "9991" });
+
+  // Crear dos SKUs en qcm-75-1 y uno en bekum
+  const s1 = env.post({
+    action: "create",
+    token: authAdmin.token,
+    receta: { sku: "500128.101", layout: "qcm-75-1", maquina: "QCM-75-1", desc: "SKU 1", ciclo: 18, cicloTipo: "Ciclo teórico" },
+    hmi: {}
+  });
+  const s2 = env.post({
+    action: "create",
+    token: authAdmin.token,
+    receta: { sku: "500128.102", layout: "qcm-75-1", maquina: "QCM-75-1", desc: "SKU 2", ciclo: 20, cicloTipo: "" },
+    hmi: {}
+  });
+  const s3 = env.post({
+    action: "create",
+    token: authAdmin.token,
+    receta: { sku: "500128.201", layout: "bekum", maquina: "BEKUM", desc: "SKU 3", ciclo: 22, cicloTipo: "Ciclo real" },
+    hmi: {}
+  });
+  assert.equal(s1.ok, true);
+  assert.equal(s2.ok, true);
+  assert.equal(s3.ok, true);
+
+  // Normalización de cicloTipo
+  assert.equal(recetasSheet.rowAsObject(2).cicloTipo, "Ciclo estándar");
+  assert.equal(recetasSheet.rowAsObject(3).cicloTipo, "Ciclo estándar");
+  assert.equal(recetasSheet.rowAsObject(4).cicloTipo, "Ciclo real");
+
+  // Marcar s1 en producción SIN token / PIN
+  const mark1 = env.post({
+    action: "set_en_produccion",
+    id: s1.id,
+    sku: "500128.101",
+    layout: "qcm-75-1",
+    en_produccion: true
+  });
+  assert.equal(mark1.ok, true);
+  assert.equal(mark1.mode, "set_en_produccion");
+  assert.equal(mark1.en_produccion, true);
+  assert.equal(mark1.replaced, null);
+  assert.equal(mark1.activeByLayout["qcm-75-1"]?.id, s1.id);
+  assert.equal(recetasSheet.rowAsObject(2).en_produccion, true);
+
+  // Marcar s3 en bekum (no afecta qcm-75-1)
+  const mark3 = env.post({
+    action: "set_en_produccion",
+    id: s3.id,
+    sku: "500128.201",
+    layout: "bekum",
+    en_produccion: true
+  });
+  assert.equal(mark3.ok, true);
+  assert.equal(mark3.replaced, null);
+  assert.equal(mark3.activeByLayout["qcm-75-1"]?.id, s1.id);
+  assert.equal(mark3.activeByLayout["bekum"]?.id, s3.id);
+
+  // Marcar s2 en qcm-75-1 debe desmarcar s1 automáticamente y reportarlo en replaced
+  const mark2 = env.post({
+    action: "set_en_produccion",
+    id: s2.id,
+    sku: "500128.102",
+    layout: "qcm-75-1",
+    en_produccion: true
+  });
+  assert.equal(mark2.ok, true);
+  assert.equal(mark2.en_produccion, true);
+  assert.deepEqual(mark2.replaced, { id: s1.id, sku: "500128.101", layout: "qcm-75-1" });
+  assert.equal(recetasSheet.rowAsObject(2).en_produccion, false);
+  assert.equal(recetasSheet.rowAsObject(3).en_produccion, true);
+  assert.equal(recetasSheet.rowAsObject(4).en_produccion, true);
+
+  // doGet(?action=en_produccion) devuelve activeByLayout actualizado
+  const live = env.get({ parameter: { action: "en_produccion" } });
+  assert.equal(live.ok, true);
+  assert.equal(live.activeByLayout["qcm-75-1"]?.id, s2.id);
+  assert.equal(live.activeByLayout["bekum"]?.id, s3.id);
+  assert.ok(live.updatedAt);
+
+  // Desmarcar s2
+  const unmark2 = env.post({
+    action: "set_en_produccion",
+    id: s2.id,
+    sku: "500128.102",
+    layout: "qcm-75-1",
+    en_produccion: false
+  });
+  assert.equal(unmark2.ok, true);
+  assert.equal(unmark2.en_produccion, false);
+  assert.equal(unmark2.activeByLayout["qcm-75-1"], undefined);
+  assert.equal(unmark2.activeByLayout["bekum"]?.id, s3.id);
+  assert.equal(recetasSheet.rowAsObject(3).en_produccion, false);
+
+  // SKU inexistente devuelve NOT_FOUND
+  const missing = env.post({
+    action: "set_en_produccion",
+    id: "sku-no-existe--bekum",
+    layout: "bekum",
+    en_produccion: true
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, "NOT_FOUND");
 });
